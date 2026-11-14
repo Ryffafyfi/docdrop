@@ -1,0 +1,278 @@
+"""DocDrop API — загрузка документов, ссылки на скачивание, анонимные сессии.
+
+Сервис работает с тремя хранилищами:
+  Postgres — источник истины: таблица files (метаданные и сам файл);
+  Redis    — сессии (session:{id}) и кеш метаданных (file:{token}, 60 секунд);
+  RabbitMQ — события для worker: file_uploaded, file_downloaded, file_updated, file_deleted.
+
+Ссылка на скачивание — http://<сайт>/<token>, где token — 8 случайных букв и цифр.
+"""
+import json
+import os
+import secrets
+import socket
+import string
+from urllib.parse import quote
+
+import pika
+import psycopg
+import redis
+from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
+from fastapi.responses import JSONResponse
+from psycopg.rows import dict_row
+from pydantic import BaseModel
+
+INSTANCE = socket.gethostname()  # api-1 или api-2: в ответах видно, какая копия ответила
+QUEUE = "files"
+MAX_SIZE = 5 * 1024 * 1024       # 5 МБ
+SESSION_TTL = 24 * 3600          # сессия живёт сутки и продлевается при каждом запросе
+CACHE_TTL = 60                   # метаданные в кеше живут 60 секунд
+FILE_TTL = "1 hour"              # сколько хранится файл (интервал Postgres)
+TOKEN_ALPHABET = string.ascii_letters + string.digits
+TOKEN_LENGTH = 8                 # 62^8 ≈ 2·10^14 вариантов: короткая ссылка, но перебрать нельзя
+
+DATABASE_URL = os.environ["DATABASE_URL"]
+cache = redis.Redis.from_url(
+    os.environ["REDIS_URL"], socket_timeout=2, socket_connect_timeout=2, decode_responses=True
+)
+credentials = pika.PlainCredentials(os.environ["RABBITMQ_USER"], os.environ["RABBITMQ_PASSWORD"])
+RABBIT_NODES = [
+    pika.ConnectionParameters(host=host, credentials=credentials, socket_timeout=2, blocked_connection_timeout=5)
+    for host in os.environ["RABBITMQ_HOSTS"].split(",")
+]
+
+app = FastAPI(title="DocDrop API")
+
+
+# ---------- Подключения к хранилищам ----------
+
+def db():
+    """Новое подключение на каждый запрос: после failover оно само найдёт новый primary."""
+    return psycopg.connect(DATABASE_URL, row_factory=dict_row)
+
+
+def connect_to_broker():
+    """Подключиться к первому живому узлу кластера RabbitMQ."""
+    for node in RABBIT_NODES:
+        try:
+            return pika.BlockingConnection(node)
+        except Exception as error:  # узел недоступен (или его имя уже не резолвится) — пробуем следующий
+            last_error = error
+    raise last_error
+
+
+def publish(event_type, token):
+    """Положить событие в quorum-очередь files."""
+    connection = connect_to_broker()
+    try:
+        channel = connection.channel()
+        channel.confirm_delivery()  # ждём, пока брокер подтвердит, что сообщение сохранено
+        channel.queue_declare(QUEUE, durable=True, arguments={"x-queue-type": "quorum"})
+        body = json.dumps({"type": event_type, "token": token, "api": INSTANCE})
+        channel.basic_publish("", QUEUE, body, pika.BasicProperties(delivery_mode=2))
+    finally:
+        connection.close()
+
+
+def notify(event_type, token):
+    """Некритичное событие: если брокер недоступен, сама операция всё равно выполнена."""
+    try:
+        publish(event_type, token)
+    except Exception as error:
+        print(f"[{INSTANCE}] событие {event_type} не отправлено: {error!r}", flush=True)
+
+
+def to_json(row):
+    return json.dumps(row, default=lambda value: value.isoformat())  # datetime → строка ISO
+
+
+def new_token():
+    """Короткий случайный токен для ссылки. secrets — криптостойкий генератор, его не угадать."""
+    return "".join(secrets.choice(TOKEN_ALPHABET) for _ in range(TOKEN_LENGTH))
+
+
+def extension(filename):
+    return os.path.splitext(filename)[1].lower()
+
+
+def clean_name(filename):
+    """Оставляем только имя файла: «../../etc/passwd» превращается в «passwd»."""
+    return os.path.basename((filename or "file").replace("\\", "/"))[:200] or "file"
+
+
+# ---------- Сессии ----------
+
+def current_session(request: Request, response: Response):
+    """Анонимная сессия: случайный id в cookie sid и ключ session:{id} в Redis."""
+    sid = request.cookies.get("sid")
+    # expire() продлевает TTL и возвращает False, если такой сессии нет.
+    # Чужой или выдуманный sid не принимаем — выдаём новый (защита от фиксации сессии).
+    if sid and cache.expire(f"session:{sid}", SESSION_TTL):
+        return sid
+    sid = secrets.token_urlsafe(32)
+    cache.set(f"session:{sid}", INSTANCE, ex=SESSION_TTL)
+    response.set_cookie("sid", sid, max_age=SESSION_TTL, httponly=True, samesite="lax")
+    return sid
+
+
+# ---------- Эндпоинты ----------
+
+@app.get("/api/hello")
+def hello():
+    return {"message": "Hello from DocDrop API", "instance": INSTANCE}
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "instance": INSTANCE}
+
+
+@app.post("/api/files", status_code=201)
+def upload_file(file: UploadFile, request: Request, response: Response):
+    sid = current_session(request, response)
+    content = file.file.read(MAX_SIZE + 1)
+    if len(content) > MAX_SIZE:
+        raise HTTPException(413, "Файл больше 5 МБ")
+    token = new_token()
+    with db() as conn:
+        conn.execute(
+            """INSERT INTO files (token, session_id, filename, size, content, status, expires_at)
+               VALUES (%s, %s, %s, %s, %s, 'pending', now() + %s::interval)""",
+            (token, sid, clean_name(file.filename), len(content), content, FILE_TTL),
+        )
+    # Событие отправляем после коммита: worker не должен получить токен раньше, чем появится строка.
+    try:
+        publish("file_uploaded", token)
+    except Exception:
+        # Компенсация: без события файл навсегда остался бы в pending
+        with db() as conn:
+            conn.execute("DELETE FROM files WHERE token = %s", (token,))
+        raise HTTPException(503, "Брокер сообщений недоступен, попробуйте ещё раз")
+    return {"token": token, "link": f"/{token}", "status": "pending", "instance": INSTANCE}
+
+
+@app.get("/api/files")
+def list_files(request: Request, response: Response):
+    sid = current_session(request, response)
+    with db() as conn:
+        files = conn.execute(
+            """SELECT token, filename, size, status, downloads, created_at, expires_at
+               FROM files WHERE session_id = %s ORDER BY created_at DESC""",
+            (sid,),
+        ).fetchall()
+    return {"files": files, "instance": INSTANCE}
+
+
+@app.get("/api/files/{token}")
+def get_file(token: str, request: Request, response: Response):
+    """Метаданные файла по схеме cache-aside: Redis → (промах) Postgres → запись в Redis."""
+    sid = current_session(request, response)
+    key = f"file:{token}"
+    cached = cache.get(key)
+    if cached:
+        meta, source = json.loads(cached), "cache"
+    else:
+        with db() as conn:
+            row = conn.execute(
+                """SELECT token, session_id, filename, size, sha256, status, downloads, created_at, expires_at
+                   FROM files WHERE token = %s""",
+                (token,),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(404, "Файл не найден")
+        cache.set(key, to_json(row), ex=CACHE_TTL)
+        meta, source = json.loads(to_json(row)), "db"
+    # Чужой файл → 404, а не 403: не раскрываем, что такой токен вообще существует
+    if meta.pop("session_id") != sid:
+        raise HTTPException(404, "Файл не найден")
+    return {**meta, "source": source, "instance": INSTANCE}
+
+
+class FileChange(BaseModel):
+    filename: str | None = None  # новое имя
+    extend: bool = False         # продлить срок жизни ещё на FILE_TTL (1 час)
+
+
+@app.patch("/api/files/{token}")
+def change_file(token: str, change: FileChange, request: Request, response: Response):
+    """Переименовать и/или продлить свой файл: UPDATE в БД → удалить ключ кеша → событие в брокер."""
+    sid = current_session(request, response)
+    with db() as conn:
+        row = conn.execute(
+            "SELECT filename FROM files WHERE token = %s AND session_id = %s", (token, sid)
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "Файл не найден")
+        if change.filename:
+            new_name = clean_name(change.filename)
+            # Расширение менять нельзя: worker проверял файл со старым расширением
+            if extension(new_name) != extension(row["filename"]):
+                raise HTTPException(400, "Нельзя менять расширение файла")
+            conn.execute("UPDATE files SET filename = %s WHERE token = %s", (new_name, token))
+        if change.extend:
+            conn.execute(
+                "UPDATE files SET expires_at = greatest(expires_at, now()) + %s::interval WHERE token = %s",
+                (FILE_TTL, token),
+            )
+    cache.delete(f"file:{token}")  # инвалидация: следующее чтение возьмёт свежие данные из БД
+    notify("file_updated", token)
+    return {"token": token, "updated": True, "instance": INSTANCE}
+
+
+@app.delete("/api/files/{token}", status_code=204)
+def delete_file(token: str, request: Request, response: Response):
+    sid = current_session(request, response)
+    with db() as conn:
+        deleted = conn.execute(
+            "DELETE FROM files WHERE token = %s AND session_id = %s", (token, sid)
+        ).rowcount
+    if not deleted:
+        raise HTTPException(404, "Файл не найден")
+    cache.delete(f"file:{token}")
+    notify("file_deleted", token)
+
+
+@app.get("/{token}")  # nginx пропускает сюда только пути из 8 букв и цифр
+def download(token: str):
+    """Скачивание по ссылке — без сессии: так файл и передают другому человеку."""
+    with db() as conn:
+        row = conn.execute(
+            "SELECT filename, content, status, expires_at < now() AS expired FROM files WHERE token = %s",
+            (token,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Файл не найден")
+    if row["expired"]:
+        raise HTTPException(410, "Срок действия ссылки истёк")
+    if row["status"] == "pending":
+        raise HTTPException(409, "Файл ещё проверяется")
+    if row["status"] == "rejected":
+        raise HTTPException(403, "Файл не прошёл проверку")
+    notify("file_downloaded", token)
+    return Response(
+        row["content"],
+        media_type="application/octet-stream",  # браузер не будет исполнять файл, только сохранит
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(row['filename'])}"},
+    )
+
+
+# ---------- Ошибки хранилищ, булет понятный ответ 503 вместо «500 Internal Server Error» ----------
+
+def unavailable(what, error):
+    print(f"[{INSTANCE}] {what} недоступен: {error!r}", flush=True)
+    return JSONResponse({"detail": f"{what} недоступен", "instance": INSTANCE}, status_code=503)
+
+
+@app.exception_handler(psycopg.OperationalError)
+def database_down(request, error):
+    return unavailable("Postgres", error)
+
+
+@app.exception_handler(redis.RedisError)
+def cache_down(request, error):
+    return unavailable("Redis", error)
+
+
+@app.exception_handler(pika.exceptions.AMQPError)
+def broker_down(request, error):
+    return unavailable("RabbitMQ", error)

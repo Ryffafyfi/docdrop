@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DocDrop</title>
+<style>
+  /* Цвета — в переменных: тёмная тема просто переопределяет их */
+  :root {
+    --bg: #f4f6fb; --card: #ffffff; --text: #1d2433; --muted: #6b7385; --border: #e2e6ef;
+    --accent: #3563e9; --accent-soft: #e8eefe;
+    --ok: #1e8e4f; --ok-soft: #e3f5ea; --bad: #c8382f; --bad-soft: #fbe7e5; --wait: #a86a00; --wait-soft: #fdf1dc;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151c; --card: #1b2029; --text: #e7eaf0; --muted: #98a0b0; --border: #2c3341;
+      --accent: #6e93ff; --accent-soft: #232d48;
+      --ok: #5ccf8b; --ok-soft: #1b3326; --bad: #ff7a70; --bad-soft: #3a2020; --wait: #f0b54c; --wait-soft: #3a2f17;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1000px; margin: 0 auto; padding: 40px 16px 24px; }
+  header { margin-bottom: 24px; }
+  h1 { margin: 0; font-size: 30px; letter-spacing: -0.5px; }
+  h1 span { color: var(--accent); }
+  h2 { margin: 0 0 12px; font-size: 18px; }
+  .lead { margin: 4px 0 0; color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px; margin-bottom: 16px;
+          box-shadow: 0 1px 2px rgba(0, 0, 0, .04); }
+
+  /* Зона загрузки: клик открывает выбор файла, файл можно и перетащить */
+  #drop { display: block; border: 2px dashed var(--border); border-radius: 12px; padding: 32px 16px; text-align: center;
+          cursor: pointer; transition: border-color .15s, background .15s; }
+  #drop:hover, #drop.over { border-color: var(--accent); background: var(--accent-soft); }
+  #drop strong { display: block; font-size: 17px; }
+  #drop small { color: var(--muted); }
+  #drop input { display: none; }
+
+  #message { min-height: 1.5em; margin: 10px 0 0; color: var(--bad); }
+  #result { display: none; }
+  .link-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  #link { flex: 1; min-width: 200px; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--accent);
+          font: 600 16px ui-monospace, Menlo, Consolas, monospace; text-decoration: none; word-break: break-all; }
+
+  button { border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: 8px;
+                    padding: 6px 12px; font: inherit; font-size: 14px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  button:disabled { opacity: .4; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { color: #fff; filter: brightness(1.1); }
+  button.danger { color: var(--bad); border-color: var(--bad); }
+
+  /* Статусы — цветные «таблетки»; у «проверяется» мигает точка */
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+  .badge.pending { color: var(--wait); background: var(--wait-soft); }
+  .badge.clean { color: var(--ok); background: var(--ok-soft); }
+  .badge.rejected { color: var(--bad); background: var(--bad-soft); }
+  .badge.pending::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+  th, td { padding: 10px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  td.name { white-space: normal; overflow-wrap: anywhere; min-width: 140px; }
+  td.actions { text-align: right; white-space: normal; min-width: 210px; }
+  td.actions button { margin: 3px 0 3px 6px; }
+  input.rename { width: 100%; padding: 6px 8px; margin-bottom: 6px; border: 1px solid var(--accent); border-radius: 8px;
+                 background: var(--card); color: var(--text); font: inherit; }
+  td.name button { margin-right: 6px; }
+  .ext { display: inline-block; min-width: 38px; margin-right: 8px; padding: 1px 6px; border-radius: 6px; text-align: center;
+         font-size: 11px; font-weight: 700; color: var(--muted); border: 1px solid var(--border); }
+  #empty { color: var(--muted); text-align: center; padding: 20px 0 8px; }
+  footer { color: var(--muted); font-size: 13px; text-align: center; }
+  #message:empty { display: none; }
+
+  /* Узкий экран (телефон, узкое окно): каждая строка таблицы — карточка; размер и скачивания прячем */
+  @media (max-width: 820px) {
+    main { padding-top: 24px; }
+    thead { display: none; }
+    table, tbody, tr, td { display: block; }
+    tr { padding: 12px 0; border-bottom: 1px solid var(--border); }
+    td { border: none; padding: 3px 0; }
+    td:nth-child(2), td:nth-child(4) { display: none; }
+    td:nth-child(3), td:nth-child(5) { display: inline-block; margin-right: 10px; color: var(--muted); }
+    td.actions { text-align: left; padding-top: 8px; }
+    td.actions button { margin: 0 6px 6px 0; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Doc<span>Drop</span></h1>
+    <p class="lead">Загрузите документ и передайте короткую ссылку кому угодно. Скачать файл можно после автоматической проверки.</p>
+  </header>
+
+  <section class="card">
+    <label id="drop">
+      <input type="file" id="file-input">
+      <strong>Перетащите файл сюда или нажмите, чтобы выбрать</strong>
+      <small>pdf, docx, txt, png, jpg · до 5 МБ · хранится 1 час, можно продлить</small>
+    </label>
+    <p id="message"></p>
+
+    <div id="result">
+      <h2>Ссылка готова</h2>
+      <div class="link-row">
+        <a id="link" target="_blank"></a>
+        <button class="primary" id="copy">Копировать</button>
+      </div>
+      <p>Проверка: <span id="status" class="badge"></span></p>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Мои файлы</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Файл</th><th>Размер</th><th>Статус</th><th>Скачиваний</th><th>Осталось</th><th></th></tr></thead>
+        <tbody id="files"></tbody>
+      </table>
+    </div>
+    <p id="empty">Пока ничего не загружено</p>
+  </section>
+
+  <footer id="footer"></footer>
+</main>
+
+<script>
+// Все запросы идут на тот же адрес: nginx проксирует /api/ и короткие ссылки на api-1 или api-2.
+// Cookie sid браузер отправляет сам, а из JS она недоступна (HttpOnly).
+
+const STATUS_TEXT = { pending: "проверяется", clean: "готов", rejected: "отклонён" };
+const MAX_SIZE = 5 * 1024 * 1024;
+
+async function api(method, path, data) {
+  const options = { method };
+  if (data instanceof FormData) {
+    options.body = data;                       // загрузка файла
+  } else if (data) {
+    options.body = JSON.stringify(data);       // переименование / продление
+    options.headers = { "Content-Type": "application/json" };
+  }
+  const response = await fetch(path, options);
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.detail || "HTTP " + response.status);
+  }
+  return response.status === 204 ? null : response.json();
+}
+
+// ---------- Загрузка: выбор файла или перетаскивание ----------
+
+const drop = document.getElementById("drop");
+const input = document.getElementById("file-input");
+input.onchange = () => input.files[0] && uploadFile(input.files[0]);
+drop.ondragover = (event) => { event.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (event) => {
+  event.preventDefault();
+  drop.classList.remove("over");
+  if (event.dataTransfer.files[0]) uploadFile(event.dataTransfer.files[0]);
+};
+
+async function uploadFile(file) {
+  showMessage("");
+  // Размер проверяем и здесь (быстрый ответ пользователю), и на сервере (там — по-настоящему)
+  if (file.size > MAX_SIZE) return showMessage("Файл больше 5 МБ");
+  const form = new FormData();
+  form.append("file", file);
+  try {
+    const uploaded = await api("POST", "/api/files", form);
+    const link = document.getElementById("link");
+    link.href = link.textContent = location.origin + uploaded.link;
+    document.getElementById("result").style.display = "block";
+    waitForCheck(uploaded.token);
+  } catch (error) {
+    showMessage("Ошибка загрузки: " + error.message);
+  }
+  input.value = "";  // чтобы тот же файл можно было выбрать ещё раз
+}
+
+document.getElementById("copy").onclick = async (event) => {
+  const link = document.getElementById("link");
+  try {
+    await navigator.clipboard.writeText(link.textContent);
+    event.target.textContent = "Скопировано";
+    setTimeout(() => { event.target.textContent = "Копировать"; }, 1500);
+  } catch (error) {
+    // Браузер не дал доступ к буферу обмена — выделяем ссылку, чтобы скопировать вручную
+    getSelection().selectAllChildren(link);
+    showMessage("Нажмите Ctrl+C (⌘C), чтобы скопировать ссылку");
+  }
+};
+
+// Раз в секунду спрашиваем статус, пока worker не поставит «готов» или «отклонён»
+async function waitForCheck(token) {
+  let status = "pending";
+  try {
+    status = (await api("GET", "/api/files/" + token)).status;
+  } catch (error) { /* сервис временно недоступен — спросим ещё раз */ }
+  setBadge(document.getElementById("status"), status);
+  loadFiles();
+  if (status === "pending") setTimeout(() => waitForCheck(token), 1000);
+}
+
+// ---------- Таблица файлов текущей сессии ----------
+
+let editing = false;  // пока пользователь вводит новое имя, таблицу не перерисовываем
+
+async function loadFiles() {
+  if (editing) return;
+  const data = await api("GET", "/api/files");
+  const tbody = document.getElementById("files");
+  tbody.replaceChildren();
+  for (const f of data.files) {
+    const row = tbody.insertRow();
+    // textContent, а не innerHTML: имя файла задаёт пользователь — так нет XSS
+    const name = row.insertCell();
+    name.className = "name";
+    const ext = document.createElement("span");
+    ext.className = "ext";
+    ext.textContent = (f.filename.split(".").pop() || "?").slice(0, 4).toUpperCase();
+    name.append(ext, f.filename);
+    row.insertCell().textContent = formatSize(f.size);
+    setBadge(row.insertCell().appendChild(document.createElement("span")), f.status);
+    row.insertCell().textContent = f.downloads;
+    row.insertCell().textContent = timeLeft(f.expires_at);
+    const actions = row.insertCell();
+    actions.className = "actions";
+    addButton(actions, "Скачать", () => { location.href = "/" + f.token; }, f.status !== "clean");
+    addButton(actions, "Переименовать", () => rename(f, name));
+    addButton(actions, "Продлить на 1 ч", () => change(f.token, { extend: true }));
+    addButton(actions, "Удалить", (event) => remove(f, event.target));
+  }
+  document.getElementById("empty").style.display = data.files.length ? "none" : "block";
+  document.getElementById("footer").textContent = "Ответила копия: " + data.instance + " · сессия анонимная, хранится в cookie";
+}
+
+function setBadge(element, status) {
+  element.className = "badge " + status;
+  element.textContent = STATUS_TEXT[status];
+}
+
+function addButton(cell, text, onClick, disabled = false) {
+  const button = document.createElement("button");
+  button.textContent = text;
+  button.disabled = disabled;
+  button.onclick = onClick;
+  cell.append(button);
+}
+
+// Ошибки показываем строкой на странице, а не alert(): всплывающие окна работают не во всех браузерах
+function showMessage(text) {
+  document.getElementById("message").textContent = text;
+}
+
+// PATCH: переименовать или продлить (api делает UPDATE и сбрасывает кеш)
+async function change(token, data) {
+  showMessage("");
+  try { await api("PATCH", "/api/files/" + token, data); } catch (error) { showMessage(error.message); }
+  editing = false;
+  loadFiles();
+}
+
+// Переименование прямо в таблице: вместо имени — поле ввода и кнопки
+function rename(f, cell) {
+  editing = true;
+  const input = document.createElement("input");
+  input.className = "rename";
+  input.value = f.filename;
+  input.onkeydown = (event) => { if (event.key === "Enter") change(f.token, { filename: input.value }); };
+  cell.replaceChildren(input);
+  addButton(cell, "Сохранить", () => change(f.token, { filename: input.value }));
+  addButton(cell, "Отмена", () => { editing = false; loadFiles(); });
+  input.focus();
+}
+
+// Удаление в два нажатия: первое спрашивает «точно?», второе удаляет
+async function remove(f, button) {
+  if (!button.dataset.armed) {
+    button.dataset.armed = "yes";
+    button.textContent = "Точно удалить?";
+    button.classList.add("danger");
+    return;
+  }
+  showMessage("");
+  try { await api("DELETE", "/api/files/" + f.token); } catch (error) { showMessage(error.message); }
+  loadFiles();
+}
+
+function formatSize(bytes) {
+  if (bytes < 1024) return bytes + " Б";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " КБ";
+  return (bytes / 1024 / 1024).toFixed(1) + " МБ";
+}
+
+function timeLeft(expiresAt) {
+  const minutes = Math.floor((new Date(expiresAt) - Date.now()) / 60000);
+  if (minutes <= 0) return "истёк";
+  return minutes < 60 ? minutes + " мин" : Math.floor(minutes / 60) + " ч " + (minutes % 60) + " мин";
+}
+
+loadFiles();
+setInterval(loadFiles, 5000);  // счётчик скачиваний меняется в фоне — обновляем таблицу
+</script>
+</body>
+</html>
