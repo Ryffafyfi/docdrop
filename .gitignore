@@ -1,0 +1,8 @@
+.env
+backups/
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+presentation/~$*
+docdrop.zip
