@@ -1,0 +1,16 @@
+# Статические IP контейнеров (заданы в docker-compose.yml).
+# У api два адреса: в front-net (для nginx) и в back-net (для БД, кеша, брокера).
+# имя         IP
+frontend      10.1.1.2
+api-1         10.1.1.3
+api-2         10.1.1.4
+api-1         10.1.2.2
+api-2         10.1.2.3
+worker-1      10.1.2.4
+worker-2      10.1.2.5
+pg-primary    10.1.2.6
+pg-standby    10.1.2.7
+redis         10.1.2.8
+rabbit-1      10.1.2.9
+rabbit-2      10.1.2.10
+rabbit-3      10.1.2.11
