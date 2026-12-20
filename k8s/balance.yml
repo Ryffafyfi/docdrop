@@ -1,4 +1,3 @@
-# Изолированная демонстрация ДЗ 6. Публикуется только GET /api/hello.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -13,12 +12,11 @@ spec:
     spec:
       containers:
         - name: api
-          image: docdrop-stage6-api:local
+          image: docdrop-api:local
           imagePullPolicy: Never
           resources:
             requests: {cpu: 50m, memory: 80Mi}
             limits: {cpu: 500m, memory: 256Mi}
-          # Упражнение не подключается к хранилищам основного проекта.
           env:
             - {name: DATABASE_URL, value: "host=localhost"}
             - {name: REDIS_URL, value: "redis://localhost"}
@@ -64,7 +62,7 @@ data:
     backend pods
         balance roundrobin
         option httpchk GET /api/health
-        server-template api 2 api.docdrop-s6.svc.cluster.local:8000 check resolvers cluster init-addr none resolve-prefer ipv4
+        server-template api 2 api.docdrop-lb.svc.cluster.local:8000 check resolvers cluster init-addr none resolve-prefer ipv4
 ---
 apiVersion: apps/v1
 kind: Deployment

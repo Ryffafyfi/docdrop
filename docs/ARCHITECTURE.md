@@ -8,6 +8,7 @@ flowchart LR
 
     subgraph front["front-net 10.1.1.0/28"]
         fe["frontend<br/>nginx :80<br/>10.1.1.2"]
+        lb["HAProxy :8080<br/>10.1.1.5"]
         a1f["api-1<br/>10.1.1.3"]
         a2f["api-2<br/>10.1.1.4"]
     end
@@ -24,7 +25,8 @@ flowchart LR
     end
 
     user -- "HTTP :80" --> fe
-    fe -- ":8000" --> a1f & a2f
+    fe -- ":8080" --> lb
+    lb -- ":8000" --> a1f & a2f
     a1f -.- a1b
     a2f -.- a2b
     a1b & a2b -- "SQL" --> pgp
@@ -43,7 +45,8 @@ flowchart LR
 
 | Компонент | Что делает | Технология | Копий | Чья зона |
 | --- | --- | --- | --- | --- |
-| frontend | отдаёт страницу `index.html`, проксирует `/api/` и короткие ссылки `/<token>` на api; единственный открытый порт | nginx 1.27 | 1 | A |
+| haproxy | распределяет запросы между api-1 и api-2 | HAProxy 3.0 | 1 | B |
+| frontend | отдаёт страницу `index.html`, проксирует `/api/` и короткие ссылки `/<token>` на HAProxy, единственный открытый порт | nginx 1.27 | 1 | A |
 | api | REST API: загрузка, список, метаданные, переименование, продление, удаление, скачивание по короткой ссылке; сессии | Python 3.12, FastAPI | 2 | A |
 | worker | фоновая проверка файлов, счётчик скачиваний, журнал событий | Python 3.12, pika | 2 | A |
 | pg-primary / pg-standby | источник истины: таблицы `files` и `events`; standby — горячая копия | PostgreSQL 17, потоковая репликация | 2 | B |
@@ -60,12 +63,14 @@ flowchart LR
 sequenceDiagram
     participant B as Браузер
     participant N as nginx
+    participant H as HAProxy
     participant A as api-1/api-2
     participant R as Redis
     participant P as Postgres
     participant Q as RabbitMQ
     B->>N: POST /api/files (multipart, ≤ 5 МБ)
-    N->>A: проксирует (любая живая копия)
+    N->>H: POST /api/files
+    H->>A: выбирает доступную копию
     A->>R: сессия: EXPIRE session:{sid} (или создать новую, Set-Cookie sid)
     A->>P: INSERT INTO files (... status='pending')
     A->>Q: событие file_uploaded {token} (ждём подтверждения брокера)
@@ -119,6 +124,6 @@ sequenceDiagram
 - **Сессии без логина**: случайный `sid` (32 байта) в cookie `HttpOnly; SameSite=Lax`, запись в Redis. Чужой файл → 404, а не 403.
 - **Cache-aside** для метаданных: чтение — Redis → Postgres → запись в Redis на 60 с; любая запись — `DEL` ключа.
 - **Асинхронная проверка через брокер**: загрузка не ждёт проверки; если worker упал — сообщение не потеряется (ack после коммита).
-- **Две копии api и worker**: nginx и брокер сами распределяют работу; отказ одной копии пользователь не замечает.
+- **Две копии api и worker**: HAProxy и брокер сами распределяют работу; отказ одной копии пользователь не замечает.
 - **Postgres primary + standby**: клиенты знают оба адреса и сами находят тот, где можно писать (`target_session_attrs=read-write`).
 - **RabbitMQ из трёх узлов + quorum-очередь**: очередь живёт, пока работает большинство (2 из 3).

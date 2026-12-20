@@ -1,16 +1,12 @@
 # DocDrop — сервис передачи документов
 
-[Семинар 6. HAProxy, два пода и результаты нагрузочного теста](stage6/README.md)
-
-Ниже приведено описание предзащиты. С этапа 6 балансировку между копиями API выполняет HAProxy.
-
 Репозиторий: <https://github.com/Ryffafyfi/docdrop>
 
 Пользователь загружает документ и получает ссылку. По ссылке файл может скачать кто угодно —
 но только после автоматической проверки (белый список расширений, размер, SHA-256).
 Логина нет: файлы привязаны к анонимной сессии (cookie `sid`)
 
-**Команда:** Рафаэль Фаттахов — приложение (этапы 1–3), Саид Мирзоев — инфраструктура (этапы 4–5).
+**Команда:** Рафаэль Фаттахов — приложение, Саид Мирзоев — инфраструктура.
 
 ## Запуск в 3 команды
 
@@ -22,8 +18,7 @@ docker compose up -d --build --wait
 firewall/apply.sh
 ```
 
-Откройте <http://localhost>. Первый запуск — около минуты (плюс скачивание образов, если их ещё нет);
-на чистом клоне замерено 24 с до состояния «все 11 контейнеров healthy».
+Откройте <http://localhost>. Дождитесь готовности сервисов.
 Если порт 80 занят, поменяйте `HTTP_PORT` в `.env`.
 
 
@@ -60,13 +55,13 @@ firewall/apply.sh
 ## Что внутри
 
 ```
-браузер → frontend (nginx :80) → api-1 / api-2 ─┬─ Postgres: pg-primary → pg-standby (репликация)
-                                                ├─ Redis (сессии, кеш, AOF)
-                                                └─ RabbitMQ: rabbit-1/2/3 (quorum-очередь files)
-                                                         └→ worker-1 / worker-2 (проверка файлов)
+браузер → frontend (nginx :80) → HAProxy → api-1 / api-2 ─┬─ Postgres: pg-primary → pg-standby (репликация)
+                                                          ├─ Redis (сессии, кеш, AOF)
+                                                          └─ RabbitMQ: rabbit-1/2/3 (quorum-очередь files)
+                                                                   └→ worker-1 / worker-2 (проверка файлов)
 ```
 
-Сети: `front-net` 10.1.1.0/28 (frontend, api) и `back-net` 10.1.2.0/28 (всё с данными, без выхода наружу).
+Сети: `front-net` 10.1.1.0/28 (frontend, haproxy, api) и `back-net` 10.1.2.0/28 (всё с данными, без выхода наружу).
 Firewall (iptables) пропускает только соединения из матрицы `firewall/rules.txt`.
 
 ## Структура репозитория
@@ -77,7 +72,8 @@ Firewall (iptables) пропускает только соединения из 
 | `api/app.py` | API на FastAPI: загрузка, список, кеш, сессии, скачивание | A |
 | `worker/worker.py` | фоновая проверка файлов из очереди | A |
 | `db/init.sql` | схема БД: таблицы `files` и `events` | A |
-| `docker-compose.yml` | все 11 контейнеров, сети, тома | B |
+| `docker-compose.yml` | 12 контейнеров, сети, тома | B |
+| `haproxy/`, `k8s/` | [Балансировка запросов и проверка нагрузки](docs/BALANCING.md) | B |
 | `postgres/` | роль узла (primary/standby) и пользователь репликации | B |
 | `rabbitmq/` | конфиг кластера и erlang cookie | B |
 | `firewall/` | правила (`rules.txt`, `hosts.txt`) и скрипты `apply/show/break/fix/reset/probe` | B |
@@ -88,9 +84,9 @@ Firewall (iptables) пропускает только соединения из 
 
 ## Граница ответственности
 
-- **Студент A, Рафаэль Фаттахов — «Приложение» (этапы 1–3):** `frontend/`, `api/`, `worker/`, `db/init.sql`,
+- **Студент A, Рафаэль Фаттахов — «Приложение»:** `frontend/`, `api/`, `worker/`, `db/init.sql`,
   `docs/JUSTIFICATION.md`, `docs/ARCHITECTURE.md`, скрипты `stage2_*` и `stage3_*`.
-- **Студент B, Саид Мирзоев — «Инфраструктура» (этапы 4–5):** `docker-compose.yml`, `postgres/`, `rabbitmq/`, `firewall/`,
+- **Студент B, Саид Мирзоев — «Инфраструктура»:** `docker-compose.yml`, `postgres/`, `rabbitmq/`, `firewall/`,
   `backup/`, `docs/NETWORK.md`, `docs/SLO.md`, скрипты `stage4_*`, `stage5_*`, `failover_*`, `pg_reset.sh`.
 - **Контракт между ними** — переменные из `.env.example`:
 

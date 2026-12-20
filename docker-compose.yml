@@ -51,7 +51,7 @@ services:
     image: haproxy:3.0-alpine
     container_name: haproxy
     volumes:
-      - ./stage6/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - ./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
     networks:
       front-net: {ipv4_address: 10.1.1.5}
     depends_on:
@@ -246,7 +246,7 @@ services:
 
 # Сегменты сети (этап 4). Статические IP — чтобы правила firewall читались по адресам.
 networks:
-  front-net:            # «витрина»: nginx и api
+  front-net:            # «витрина» — nginx, HAProxy и API
     name: docdrop-front-net
     ipam:
       config: [{subnet: 10.1.1.0/28}]
