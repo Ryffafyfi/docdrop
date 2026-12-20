@@ -8,3 +8,13 @@ datasources:
     isDefault: true
     jsonData:
       timeInterval: 10s
+  - name: DocDrop Logs
+    uid: events
+    type: elasticsearch
+    access: proxy
+    url: http://elasticsearch:9200
+    jsonData:
+      index: "docdrop-*"
+      timeField: "@timestamp"
+      logMessageField: message
+      logLevelField: severity

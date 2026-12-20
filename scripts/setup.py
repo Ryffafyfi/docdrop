@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 os.umask(0o077)
+Path("private/logs").mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, "api")
 from accounts import digest, RIGHTS, FILE
 

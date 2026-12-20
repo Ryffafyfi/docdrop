@@ -17,6 +17,8 @@ python3 scripts/setup.py
 docker compose up -d --build --wait
 ```
 
+Для сбора журналов оставляю во втором терминале `python scripts/logs.py`.
+
 На выделенном Linux-стенде применяю правила командой `bash firewall/apply.sh`. Она изменяет iptables хоста Docker.
 
 После запуска открываю <https://localhost:8443>. [Замена и отзыв сертификата](docs/TLS.md).
@@ -67,6 +69,8 @@ Firewall (iptables) пропускает только соединения из 
 
 [Метрики, Grafana и проверка источников](docs/MONITORING.md)
 
+[Журналы и уведомления](docs/EVENTS.md)
+
 ## Структура репозитория
 
 | Путь | Что это | Чья зона |
@@ -75,7 +79,7 @@ Firewall (iptables) пропускает только соединения из 
 | `api/app.py` | API на FastAPI: загрузка, список, кеш, сессии, скачивание | A |
 | `worker/worker.py` | фоновая проверка файлов из очереди | A |
 | `db/init.sql` | схема БД: таблицы `files` и `events` | A |
-| `docker-compose.yml` | 19 контейнеров, сети, тома | B |
+| `docker-compose.yml` | 22 контейнера, сети, тома | B |
 | `frontend/`, `tests/waf.py` | [WAF и ограничение частоты запросов](docs/WAF.md) | A, B |
 | `haproxy/`, `k8s/` | [Балансировка запросов и проверка нагрузки](docs/BALANCING.md) | B |
 | `postgres/` | роль узла (primary/standby) и пользователь репликации | B |

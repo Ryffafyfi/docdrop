@@ -314,6 +314,45 @@ services:
       front-net: {ipv4_address: 10.1.1.8}
 
 
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.3
+    environment:
+      ingest.geoip.downloader.enabled: "false"
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms384m -Xmx384m"
+    volumes: ["es-data:/usr/share/elasticsearch/data"]
+    networks: [obs]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health | grep -Eq 'green|yellow'"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+  logstash:
+    depends_on:
+      elasticsearch: {condition: service_healthy}
+    image: docker.elastic.co/logstash/logstash:8.17.3
+    environment:
+      PIPELINE_WORKERS: "2"
+      LS_JAVA_OPTS: "-Xms192m -Xmx192m"
+      XPACK_MONITORING_ENABLED: "false"
+    volumes:
+      - ./monitor/events.conf:/usr/share/logstash/pipeline/logstash.conf:ro
+      - ./private/logs:/logs:ro
+      - log-cursors:/usr/share/logstash/data
+    networks: [obs]
+  kibana:
+    depends_on:
+      elasticsearch: {condition: service_healthy}
+    image: docker.elastic.co/kibana/kibana:8.17.3
+    environment:
+      TELEMETRY_ENABLED: "false"
+      NODE_OPTIONS: "--max-old-space-size=384"
+      ELASTICSEARCH_HOSTS: '["http://elasticsearch:9200"]'
+      XPACK_SECURITY_ENABLED: "false"
+    networks: [obs]
+
+
 # Сегменты сети (этап 4). Статические IP — чтобы правила firewall читались по адресам.
 networks:
   obs:
@@ -329,6 +368,8 @@ networks:
       config: [{subnet: 10.1.2.0/27}]
 
 volumes:
+  es-data:
+  log-cursors:
   prom-data:
   grafana-data:
   pg-primary-data:
