@@ -7,7 +7,7 @@ flowchart LR
     user([Браузер<br/>ноутбук])
 
     subgraph front["front-net 10.1.1.0/28"]
-        fe["frontend<br/>nginx :443<br/>10.1.1.2"]
+        fe["frontend<br/>nginx + WAF :443<br/>10.1.1.2"]
         lb["HAProxy :8080<br/>10.1.1.5"]
         a1f["api-1<br/>10.1.1.3"]
         a2f["api-2<br/>10.1.1.4"]
@@ -46,7 +46,7 @@ flowchart LR
 | Компонент | Что делает | Технология | Копий | Чья зона |
 | --- | --- | --- | --- | --- |
 | haproxy | распределяет запросы между api-1 и api-2 | HAProxy 3.0 | 1 | B |
-| frontend | отдаёт страницу `index.html`, проксирует `/api/` и короткие ссылки `/<token>` на HAProxy, единственный открытый порт | nginx 1.27 | 1 | A |
+| frontend | отдаёт страницу `index.html`, проксирует `/api/` и короткие ссылки `/<token>` на HAProxy, единственный открытый порт | nginx + ModSecurity + OWASP CRS | 1 | A |
 | api | REST API: загрузка, список, метаданные, переименование, продление, удаление, скачивание по короткой ссылке; сессии | Python 3.12, FastAPI | 2 | A |
 | worker | фоновая проверка файлов, счётчик скачиваний, журнал событий | Python 3.12, pika | 2 | A |
 | pg-primary / pg-standby | источник истины: таблицы `files` и `events`; standby — горячая копия | PostgreSQL 17, потоковая репликация | 2 | B |

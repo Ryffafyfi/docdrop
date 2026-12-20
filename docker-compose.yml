@@ -43,7 +43,7 @@ services:
     networks:
       front-net: {ipv4_address: 10.1.1.2}
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/health"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/health"]
       interval: 5s
       timeout: 3s
       retries: 5

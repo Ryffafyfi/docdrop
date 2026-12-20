@@ -1,0 +1,15 @@
+// В одном процессе nginx обновляю окно синхронно, без ожидания ввода-вывода.
+function retryAfter(r) {
+    const key = r.remoteAddress;
+    const now = Date.now();
+    const store = ngx.shared.requests;
+    const times = JSON.parse(store.get(key) || "[]").filter(t => t > now - 60000);
+    if (times.length >= 10) {
+        return String(Math.ceil((times[0] + 60000 - now) / 1000));
+    }
+    times.push(now);
+    store.set(key, JSON.stringify(times));
+    return "";
+}
+
+export default {retryAfter};
