@@ -9,4 +9,5 @@ chown rabbitmq:rabbitmq /var/lib/rabbitmq/.erlang.cookie
 # Настройки кластера (список узлов) — из rabbitmq/rabbitmq.conf
 cp /rabbitmq/rabbitmq.conf /etc/rabbitmq/conf.d/20-docdrop.conf
 
+rabbitmq-plugins enable --offline rabbitmq_prometheus
 exec docker-entrypoint.sh rabbitmq-server

@@ -15,3 +15,10 @@ redis         10.1.2.8
 rabbit-1      10.1.2.9
 rabbit-2      10.1.2.10
 rabbit-3      10.1.2.11
+prometheus 10.1.1.6
+prometheus 10.1.2.12
+nginx-exporter 10.1.1.7
+grafana 10.1.1.8
+redis-exporter 10.1.2.13
+primary-exporter 10.1.2.14
+standby-exporter 10.1.2.15

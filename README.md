@@ -15,11 +15,12 @@
 ```bash
 python3 scripts/setup.py
 docker compose up -d --build --wait
-firewall/apply.sh
 ```
 
+На выделенном Linux-стенде применяю правила командой `bash firewall/apply.sh`. Она изменяет iptables хоста Docker.
+
 После запуска открываю <https://localhost:8443>. [Замена и отзыв сертификата](docs/TLS.md).
-Если порт 8443 занят, меняю `HTTPS_PORT` в `.env`.
+Если порты заняты, настраиваю `GRAFANA_PORT` и `HTTPS_PORT` в `.env`.
 
 
 Остановить: `docker compose down` (данные сохранятся), `docker compose down -v` (с удалением данных).
@@ -64,6 +65,8 @@ firewall/apply.sh
 Сети: `front-net` 10.1.1.0/28 (frontend, haproxy, api) и `back-net` 10.1.2.0/28 (всё с данными, без выхода наружу).
 Firewall (iptables) пропускает только соединения из матрицы `firewall/rules.txt`.
 
+[Метрики, Grafana и проверка источников](docs/MONITORING.md)
+
 ## Структура репозитория
 
 | Путь | Что это | Чья зона |
@@ -72,7 +75,7 @@ Firewall (iptables) пропускает только соединения из 
 | `api/app.py` | API на FastAPI: загрузка, список, кеш, сессии, скачивание | A |
 | `worker/worker.py` | фоновая проверка файлов из очереди | A |
 | `db/init.sql` | схема БД: таблицы `files` и `events` | A |
-| `docker-compose.yml` | 12 контейнеров, сети, тома | B |
+| `docker-compose.yml` | 19 контейнеров, сети, тома | B |
 | `frontend/`, `tests/waf.py` | [WAF и ограничение частоты запросов](docs/WAF.md) | A, B |
 | `haproxy/`, `k8s/` | [Балансировка запросов и проверка нагрузки](docs/BALANCING.md) | B |
 | `postgres/` | роль узла (primary/standby) и пользователь репликации | B |

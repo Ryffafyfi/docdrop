@@ -16,10 +16,10 @@
 
 CHAIN=DOCDROP
 DENY=DOCDROP-DENY
-OUR_NETS=10.1.0.0/16     # внутри лежат front-net 10.1.1.0/28 и back-net 10.1.2.0/28
+OUR_NETS=10.1.0.0/16     # внутри лежат front-net 10.1.1.0/28 и back-net 10.1.2.0/27
 
 # Строки «имя IP» для группы: members api → api-1 и api-2 (в обеих сетях)
-members() { grep -v '^#' /fw/hosts.txt | awk -v group="$1" 'NF && index($1, group) == 1'; }
+members() { grep -v '^#' /fw/hosts.txt | awk -v group="$1" 'NF && ($1 == group || (group ~ /^(api|worker|pg|rabbit)$/ && index($1, group "-") == 1))'; }
 
 add_rules() {  # add_rules ACCEPT|DENY ОТКУДА КУДА ПОРТЫ
   if [ "$1" = ACCEPT ]; then target=ACCEPT; prefix=""; else target=$DENY; prefix="deny "; fi

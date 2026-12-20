@@ -4,12 +4,12 @@
 
 ## Сегменты
 
-Сделано по образцу семинара 4 (Front network segment / Back network segment, подсети `/28`).
+Подсеть данных расширил до /27 для экспортёров. В отдельной внутренней сети obs соединяю Grafana, Prometheus и Node Exporter. Адреса и разрешения мониторинга перечислены в firewall/hosts.txt и firewall/rules.txt.
 
 | Сегмент | Подсеть | Выход наружу | Кто внутри | Зачем |
 | --- | --- | --- | --- | --- |
-| `front-net` | 10.1.1.0/28 | да (только порт 443 frontend) | frontend, haproxy, api-1, api-2 | «витрина»: сюда приходит пользователь |
-| `back-net` | 10.1.2.0/28 | **нет** (`internal: true`) | api-1, api-2, worker-1, worker-2, pg-primary, pg-standby, redis, rabbit-1..3 | данные и фоновая обработка |
+| `front-net` | 10.1.1.0/28 | да (443 и 3443 frontend на loopback) | frontend, haproxy, api-1, api-2, prometheus, grafana, nginx-exporter | «витрина»: сюда приходит пользователь |
+| `back-net` | 10.1.2.0/27 | **нет** (`internal: true`) | api-1, api-2, worker-1, worker-2, pg-primary, pg-standby, redis, rabbit-1..3, prometheus, экспортёры PostgreSQL и Redis | данные и фоновая обработка |
 
 Главная идея: **frontend вообще не подключён к сети с данными**. Даже если nginx взломают,
 напрямую до Postgres и Redis ему не достучаться: пакет может уйти только через шлюз Docker-машины,
@@ -54,11 +54,11 @@
 
 Источник правды — `firewall/rules.txt`. Группа раскрывается по префиксу имени
 (`api` = api-1 и api-2), а адреса берутся из `firewall/hosts.txt`. Правила создаются только для пар внутри
-одного сегмента. Получается 48 правил ACCEPT (включая правило для ответов).
+одного сегмента. Дополнительные разрешения для мониторинга приведены в конце rules.txt.
 
 | Откуда | Куда | Протокол / порт | Зачем |
 | --- | --- | --- | --- |
-| host (ноутбук) | frontend | TCP 443 | пользователь открывает сайт |
+| host (ноутбук) | frontend | TCP 443 и 3443 | приложение и Grafana |
 | frontend | haproxy | TCP 8080 | запросы к API и короткие ссылки |
 | haproxy | api-1, api-2 | TCP 8000 | балансировка и проверка доступности |
 | api-1, api-2 | pg-primary, pg-standby | TCP 5432 | SQL; клиент сам выбирает primary |

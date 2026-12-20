@@ -1,6 +1,8 @@
 # Архитектура DocDrop
 
-## Схема: контейнеры и сети
+[Отдельное описание мониторинга](MONITORING.md)
+
+## Схема приложения
 
 ```mermaid
 flowchart LR
@@ -13,7 +15,7 @@ flowchart LR
         a2f["api-2<br/>10.1.1.4"]
     end
 
-    subgraph back["back-net 10.1.2.0/28 (internal, без выхода наружу)"]
+    subgraph back["back-net 10.1.2.0/27 (internal, без выхода наружу)"]
         a1b["api-1<br/>10.1.2.2"]
         a2b["api-2<br/>10.1.2.3"]
         w1["worker-1<br/>10.1.2.4"]

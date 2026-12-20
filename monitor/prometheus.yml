@@ -1,0 +1,24 @@
+global:
+  scrape_interval: 10s
+  scrape_timeout: 5s
+scrape_configs:
+  - job_name: api
+    static_configs: [{targets: ["api-1:8000", "api-2:8000"]}]
+  - job_name: workers
+    static_configs: [{targets: ["worker-1:9101", "worker-2:9101"]}]
+  - job_name: nginx
+    static_configs: [{targets: ["nginx-exporter:9113"]}]
+  - job_name: haproxy
+    static_configs: [{targets: ["10.1.1.5:8404"]}]
+  - job_name: postgres
+    static_configs: [{targets: ["primary-exporter:9187", "standby-exporter:9187"]}]
+  - job_name: redis
+    static_configs: [{targets: ["redis-exporter:9121"]}]
+  - job_name: rabbitmq
+    static_configs: [{targets: ["rabbit-1:15692", "rabbit-2:15692", "rabbit-3:15692"]}]
+  - job_name: linux
+    static_configs: [{targets: ["node:9100"]}]
+  - job_name: prometheus
+    static_configs: [{targets: ["localhost:9090"]}]
+  - job_name: grafana
+    static_configs: [{targets: ["grafana:3000"]}]

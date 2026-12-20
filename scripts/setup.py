@@ -36,3 +36,7 @@ if not FILE.exists():
             print(role, password, file=file)
     FILE.write_text(json.dumps(users, indent=2))
     print("Local demo accounts: private/demo.txt")
+
+if not any(line.startswith("GRAFANA_PASSWORD=") for line in env.read_text(encoding="utf8").splitlines()):
+    with env.open("a", encoding="utf8") as out:
+        print("\nGRAFANA_PASSWORD=" + secrets.token_hex(18), file=out)

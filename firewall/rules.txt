@@ -14,3 +14,17 @@ worker     redis      6379         инвалидация кеша
 worker     rabbit     5672         чтение очереди files
 pg         pg         5432         репликация standby ← primary (и обратно — после failover)
 rabbit     rabbit     4369,25672,35672:35682   кластер RabbitMQ: epmd, межузловой порт, порты CLI-утилит (rabbitmqctl)
+host frontend 3443 Grafana HTTPS
+frontend grafana 3000 Grafana
+prometheus api 8000 metrics
+prometheus worker 9101 metrics
+prometheus haproxy 8404 metrics
+prometheus rabbit 15692 metrics
+prometheus nginx-exporter 9113 metrics
+nginx-exporter frontend 8082 stub_status
+prometheus redis-exporter 9121 metrics
+redis-exporter redis 6379 metrics
+prometheus primary-exporter 9187 metrics
+prometheus standby-exporter 9187 metrics
+primary-exporter pg-primary 5432 postgres
+standby-exporter pg-standby 5432 postgres

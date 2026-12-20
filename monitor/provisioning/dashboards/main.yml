@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: DocDrop
+    type: file
+    options:
+      path: /boards

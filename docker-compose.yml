@@ -36,6 +36,7 @@ services:
     hostname: frontend
     ports:
       - "127.0.0.1:${HTTPS_PORT:-8443}:443"
+      - "127.0.0.1:${GRAFANA_PORT:-3443}:3443"
     volumes:
       - ./private/tls:/etc/nginx/tls:ro
     depends_on:
@@ -258,8 +259,65 @@ services:
     healthcheck: *rabbit-health
     restart: unless-stopped
 
+  prometheus:
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=7d"]
+    image: prom/prometheus:v3.2.1
+    volumes:
+      - ./monitor/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prom-data:/prometheus
+    networks:
+      front-net: {ipv4_address: 10.1.1.6}
+      back-net: {ipv4_address: 10.1.2.12}
+      obs: {}
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:1.4.1
+    command: ["--nginx.scrape-uri=http://frontend:8082/basic_status"]
+    networks:
+      front-net: {ipv4_address: 10.1.1.7}
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.67.0
+    environment:
+      REDIS_ADDR: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    networks:
+      back-net: {ipv4_address: 10.1.2.13}
+  primary-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.17.1
+    environment:
+      DATA_SOURCE_NAME: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@pg-primary:5432/${POSTGRES_DB}?sslmode=disable
+    networks:
+      back-net: {ipv4_address: 10.1.2.14}
+  standby-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.17.1
+    environment:
+      DATA_SOURCE_NAME: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@pg-standby:5432/${POSTGRES_DB}?sslmode=disable
+    networks:
+      back-net: {ipv4_address: 10.1.2.15}
+  node:
+    image: prom/node-exporter:v1.9.0
+    command: ["--path.procfs=/host/proc", "--path.sysfs=/host/sys"]
+    volumes: ["/proc:/host/proc:ro", "/sys:/host/sys:ro"]
+    networks: [obs]
+  grafana:
+    image: grafana/grafana:11.6.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Set GRAFANA_PASSWORD in .env}
+      GF_SERVER_ROOT_URL: https://localhost:${GRAFANA_PORT:-3443}/
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_SECURITY_COOKIE_SECURE: "true"
+    volumes:
+      - ./monitor/provisioning:/etc/grafana/provisioning:ro
+      - ./monitor/boards:/boards:ro
+      - grafana-data:/var/lib/grafana
+    networks:
+      obs: {}
+      front-net: {ipv4_address: 10.1.1.8}
+
+
 # Сегменты сети (этап 4). Статические IP — чтобы правила firewall читались по адресам.
 networks:
+  obs:
+    internal: true
   front-net:            # «витрина» — nginx, HAProxy и API
     name: docdrop-front-net
     ipam:
@@ -268,9 +326,11 @@ networks:
     name: docdrop-back-net
     internal: true
     ipam:
-      config: [{subnet: 10.1.2.0/28}]
+      config: [{subnet: 10.1.2.0/27}]
 
 volumes:
+  prom-data:
+  grafana-data:
   pg-primary-data:
   pg-standby-data:
   redis-data:
