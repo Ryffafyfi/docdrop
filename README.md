@@ -4,7 +4,7 @@
 
 Пользователь загружает документ и получает ссылку. По ссылке файл может скачать кто угодно —
 но только после автоматической проверки (белый список расширений, размер, SHA-256).
-Логина нет: файлы привязаны к анонимной сессии (cookie `sid`)
+Для управления документами вхожу в аккаунт. [Пользователи, роли и доступ по IP](docs/ACCESS.md).
 
 **Команда:** Рафаэль Фаттахов — приложение, Саид Мирзоев — инфраструктура.
 
@@ -13,8 +13,7 @@
 Нужны Python 3, OpenSSL, Docker и Docker Compose (Docker Desktop на Mac/Windows или Docker Engine на Linux).
 
 ```bash
-cp .env.example .env
-python3 scripts/cert.py
+python3 scripts/setup.py
 docker compose up -d --build --wait
 firewall/apply.sh
 ```

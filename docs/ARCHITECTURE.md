@@ -74,7 +74,7 @@ sequenceDiagram
     A->>R: сессия: EXPIRE session:{sid} (или создать новую, Set-Cookie sid)
     A->>P: INSERT INTO files (... status='pending')
     A->>Q: событие file_uploaded {token} (ждём подтверждения брокера)
-    A-->>B: 201 {token, link: /<token>, status: pending}  (token — 8 букв и цифр, файл хранится 1 час)
+    A-->>B: 201 {token, link: /<token>, status: pending}  (token — 24 буквы и цифры, файл хранится 1 час)
     Note over A,Q: если брокер недоступен — строка удаляется (компенсация), ответ 503
 ```
 
@@ -107,7 +107,7 @@ sequenceDiagram
     participant P as Postgres
     participant Q as RabbitMQ
     participant W as worker
-    X->>A: GET /{token} (без сессии; nginx пропускает только 8 букв и цифр)
+    X->>A: GET /{token} (без сессии; nginx принимает ссылки из 8 или 24 символов)
     A->>P: SELECT status, expires_at, content
     alt status = clean и срок не истёк
         A->>Q: file_downloaded {token}
@@ -121,7 +121,7 @@ sequenceDiagram
 
 ## Ключевые решения в одну строку
 
-- **Сессии без логина**: случайный `sid` (32 байта) в cookie `HttpOnly; SameSite=Lax`, запись в Redis. Чужой файл → 404, а не 403.
+- **Сессии аккаунта**: случайный `sid` (32 байта) в cookie `Secure; HttpOnly; SameSite=Lax`, запись в Redis. Чужой файл → 404, а не 403.
 - **Cache-aside** для метаданных: чтение — Redis → Postgres → запись в Redis на 60 с; любая запись — `DEL` ключа.
 - **Асинхронная проверка через брокер**: загрузка не ждёт проверки; если worker упал — сообщение не потеряется (ack после коммита).
 - **Две копии api и worker**: HAProxy и брокер сами распределяют работу; отказ одной копии пользователь не замечает.

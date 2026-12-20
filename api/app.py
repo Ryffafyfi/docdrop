@@ -1,11 +1,11 @@
-"""DocDrop API — загрузка документов, ссылки на скачивание, анонимные сессии.
+"""DocDrop API — загрузка документов, короткие ссылки, аккаунты и сессии.
 
 Сервис работает с тремя хранилищами:
   Postgres — источник истины: таблица files (метаданные и сам файл);
   Redis    — сессии (session:{id}) и кеш метаданных (file:{token}, 60 секунд);
   RabbitMQ — события для worker: file_uploaded, file_downloaded, file_updated, file_deleted.
 
-Ссылка на скачивание — http://<сайт>/<token>, где token — 8 случайных букв и цифр.
+Ссылка на скачивание — https://<сайт>/<token>, где token — случайная последовательность букв и цифр.
 """
 import json
 import os
@@ -29,7 +29,7 @@ SESSION_TTL = 24 * 3600          # сессия живёт сутки и про�
 CACHE_TTL = 60                   # метаданные в кеше живут 60 секунд
 FILE_TTL = "1 hour"              # сколько хранится файл (интервал Postgres)
 TOKEN_ALPHABET = string.ascii_letters + string.digits
-TOKEN_LENGTH = 8                 # 62^8 ≈ 2·10^14 вариантов: короткая ссылка, но перебрать нельзя
+TOKEN_LENGTH = 24
 
 DATABASE_URL = os.environ["DATABASE_URL"]
 cache = redis.Redis.from_url(
@@ -41,7 +41,17 @@ RABBIT_NODES = [
     for host in os.environ["RABBITMQ_HOSTS"].split(",")
 ]
 
-app = FastAPI(title="DocDrop API")
+from fastapi import Depends
+from security import authorize, RIGHTS
+
+app = FastAPI(title="DocDrop API", dependencies=[Depends(authorize)],
+              docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.get("/api/me")
+def me(request: Request):
+    role = request.state.role
+    return {"role": role, "methods": sorted(RIGHTS[role])}
 
 
 # ---------- Подключения к хранилищам ----------
@@ -79,7 +89,7 @@ def notify(event_type, token):
     try:
         publish(event_type, token)
     except Exception as error:
-        print(f"[{INSTANCE}] событие {event_type} не отправлено: {error!r}", flush=True)
+        print(f"[{INSTANCE}] событие {event_type} не отправлено: {type(error).__name__}", flush=True)
 
 
 def to_json(row):
@@ -97,21 +107,24 @@ def extension(filename):
 
 def clean_name(filename):
     """Оставляем только имя файла: «../../etc/passwd» превращается в «passwd»."""
-    return os.path.basename((filename or "file").replace("\\", "/"))[:200] or "file"
+    name = os.path.basename((filename or "file").replace("\\", "/")).strip()
+    if not name or len(name) > 200 or not name.isprintable():
+        raise HTTPException(400, "Недопустимое имя файла")
+    return name
 
 
 # ---------- Сессии ----------
 
 def current_session(request: Request, response: Response):
-    """Анонимная сессия: случайный id в cookie sid и ключ session:{id} в Redis."""
+    """Привязываю сессию к аккаунту, чтобы смена логина не открывала чужие файлы."""
+    account = request.state.account
     sid = request.cookies.get("sid")
-    # expire() продлевает TTL и возвращает False, если такой сессии нет.
-    # Чужой или выдуманный sid не принимаем — выдаём новый (защита от фиксации сессии).
-    if sid and cache.expire(f"session:{sid}", SESSION_TTL):
+    if sid and cache.get(f"session:{sid}") == account:
+        cache.expire(f"session:{sid}", SESSION_TTL)
         return sid
     sid = secrets.token_urlsafe(32)
-    cache.set(f"session:{sid}", INSTANCE, ex=SESSION_TTL)
-    response.set_cookie("sid", sid, max_age=SESSION_TTL, httponly=True, samesite="lax")
+    cache.set(f"session:{sid}", account, ex=SESSION_TTL)
+    response.set_cookie("sid", sid, max_age=SESSION_TTL, httponly=True, secure=True, samesite="lax")
     return sid
 
 
@@ -232,7 +245,7 @@ def delete_file(token: str, request: Request, response: Response):
     notify("file_deleted", token)
 
 
-@app.get("/{token}")  # nginx пропускает сюда только пути из 8 букв и цифр
+@app.get("/{token}")
 def download(token: str):
     """Скачивание по ссылке — без сессии: так файл и передают другому человеку."""
     with db() as conn:
@@ -246,7 +259,7 @@ def download(token: str):
         raise HTTPException(410, "Срок действия ссылки истёк")
     if row["status"] == "pending":
         raise HTTPException(409, "Файл ещё проверяется")
-    if row["status"] == "rejected":
+    if row["status"] != "clean":
         raise HTTPException(403, "Файл не прошёл проверку")
     notify("file_downloaded", token)
     return Response(
@@ -259,7 +272,7 @@ def download(token: str):
 # ---------- Ошибки хранилищ, булет понятный ответ 503 вместо «500 Internal Server Error» ----------
 
 def unavailable(what, error):
-    print(f"[{INSTANCE}] {what} недоступен: {error!r}", flush=True)
+    print(f"[{INSTANCE}] {what} недоступен: {type(error).__name__}", flush=True)
     return JSONResponse({"detail": f"{what} недоступен", "instance": INSTANCE}, status_code=503)
 
 

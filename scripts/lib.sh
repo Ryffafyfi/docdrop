@@ -5,8 +5,17 @@
 cd "$(dirname "$0")/.." || exit 1     # все пути — от корня репозитория
 set -a; [ -f .env ] && . ./.env; set +a  # пароли и порт берём из .env
 URL="https://localhost:${HTTPS_PORT:-8443}"
-curl() { command curl --cacert private/tls/site.crt "$@"; }
+curl() {
+  local login=()
+  if [ -f private/demo.txt ]; then
+    login=(--netrc-file "$TMP/auth.netrc")
+  fi
+  command curl --cacert private/tls/site.crt "${login[@]}" "$@"
+}
 TMP=$(mktemp -d /tmp/docdrop.XXXX)     # cookie и тестовые файлы
+if [ -f private/demo.txt ]; then
+  awk '$1=="owner" {print "machine localhost login owner password " $2}' private/demo.txt > "$TMP/auth.netrc"
+fi
 FAILED=0
 
 # Заголовок: какой пункт требований проверяет скрипт

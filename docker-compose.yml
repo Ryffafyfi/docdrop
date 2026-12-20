@@ -1,5 +1,5 @@
 # DocDrop — все контейнеры проекта.
-# Запуск:  cp .env.example .env && python3 scripts/cert.py && docker compose up -d --build
+# Запуск:  python3 scripts/setup.py && docker compose up -d --build
 #
 # Схема (подробно — docs/ARCHITECTURE.md и docs/NETWORK.md):
 #   браузер → frontend (nginx, порт 443) → HAProxy → api-1 / api-2 → Postgres, Redis, RabbitMQ
@@ -67,7 +67,13 @@ services:
     mem_limit: 384m
     container_name: api-1
     hostname: api-1
-    environment: *app-env
+    environment:
+      <<: *app-env
+      USERS_FILE: /auth/users.json
+      TRUSTED_PROXY: 10.1.1.5
+    volumes:
+      - ./private/auth:/auth:ro
+    command: [uvicorn, app:app, --host, "0.0.0.0", --port, "8000", --no-proxy-headers, --no-access-log]
     depends_on: *app-depends
     networks:
       front-net: {ipv4_address: 10.1.1.3}
@@ -86,7 +92,13 @@ services:
     mem_limit: 384m
     container_name: api-2
     hostname: api-2
-    environment: *app-env
+    environment:
+      <<: *app-env
+      USERS_FILE: /auth/users.json
+      TRUSTED_PROXY: 10.1.1.5
+    volumes:
+      - ./private/auth:/auth:ro
+    command: [uvicorn, app:app, --host, "0.0.0.0", --port, "8000", --no-proxy-headers, --no-access-log]
     depends_on: *app-depends
     networks:
       front-net: {ipv4_address: 10.1.1.4}
