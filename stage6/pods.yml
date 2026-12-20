@@ -1,0 +1,89 @@
+# Изолированная демонстрация ДЗ 6. Публикуется только GET /api/hello.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: docdrop-api}
+  template:
+    metadata:
+      labels: {app: docdrop-api}
+    spec:
+      containers:
+        - name: api
+          image: docdrop-stage6-api:local
+          imagePullPolicy: Never
+          resources:
+            requests: {cpu: 50m, memory: 80Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          # Упражнение не подключается к хранилищам основного проекта.
+          env:
+            - {name: DATABASE_URL, value: "host=localhost"}
+            - {name: REDIS_URL, value: "redis://localhost"}
+            - {name: RABBITMQ_HOSTS, value: localhost}
+            - {name: RABBITMQ_USER, value: disabled}
+            - {name: RABBITMQ_PASSWORD, value: disabled}
+          readinessProbe:
+            httpGet: {path: /api/health, port: 8000}
+            periodSeconds: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+spec:
+  clusterIP: None
+  selector: {app: docdrop-api}
+  ports:
+    - {port: 8000}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: balance
+data:
+  haproxy.cfg: |
+    global
+        log stdout format raw local0
+    defaults
+        mode http
+        log global
+        option httplog
+        timeout client 10s
+        timeout connect 3s
+        timeout server 10s
+    resolvers cluster
+        parse-resolv-conf
+        hold valid 2s
+    frontend demo
+        bind :8080
+        http-request deny unless { method GET } { path /api/hello }
+        default_backend pods
+    backend pods
+        balance roundrobin
+        option httpchk GET /api/health
+        server-template api 2 api.docdrop-s6.svc.cluster.local:8000 check resolvers cluster init-addr none resolve-prefer ipv4
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: balance
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: balance}
+  template:
+    metadata:
+      labels: {app: balance}
+    spec:
+      containers:
+        - name: haproxy
+          image: haproxy:3.0-alpine
+          imagePullPolicy: Never
+          volumeMounts:
+            - {name: config, mountPath: /usr/local/etc/haproxy}
+      volumes:
+        - name: config
+          configMap: {name: balance}

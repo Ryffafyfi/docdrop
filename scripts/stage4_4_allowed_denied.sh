@@ -7,7 +7,7 @@ firewall/apply.sh >/dev/null
 
 echo; echo "--- Разрешено правилами (должно проходить)"
 ALLOWED_OK=0
-for pair in "frontend api-1 8000" "api-1 pg-primary 5432" "api-2 redis 6379" "api-1 rabbit-2 5672" \
+for pair in "frontend haproxy 8080" "haproxy api-1 8000" "api-1 pg-primary 5432" "api-2 redis 6379" "api-1 rabbit-2 5672" \
             "worker-1 pg-primary 5432" "worker-2 rabbit-3 5672" "pg-standby pg-primary 5432" "rabbit-2 rabbit-1 25672"; do
   firewall/probe.sh $pair || ALLOWED_OK=1
 done
