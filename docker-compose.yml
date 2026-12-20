@@ -1,8 +1,8 @@
 # DocDrop — все контейнеры проекта.
-# Запуск:  cp .env.example .env && docker compose up -d --build
+# Запуск:  cp .env.example .env && python3 scripts/cert.py && docker compose up -d --build
 #
 # Схема (подробно — docs/ARCHITECTURE.md и docs/NETWORK.md):
-#   браузер → frontend (nginx, порт 80) → HAProxy → api-1 / api-2 → Postgres, Redis, RabbitMQ
+#   браузер → frontend (nginx, порт 443) → HAProxy → api-1 / api-2 → Postgres, Redis, RabbitMQ
 #                                                         RabbitMQ → worker-1 / worker-2
 #
 # Каждая копия сервиса — отдельный сервис с фиксированным именем контейнера
@@ -35,13 +35,15 @@ services:
     container_name: frontend
     hostname: frontend
     ports:
-      - "${HTTP_PORT:-80}:80"          # единственный порт, открытый наружу
+      - "127.0.0.1:${HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./private/tls:/etc/nginx/tls:ro
     depends_on:
       haproxy: {condition: service_started}
     networks:
       front-net: {ipv4_address: 10.1.1.2}
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/health"]
       interval: 5s
       timeout: 3s
       retries: 5

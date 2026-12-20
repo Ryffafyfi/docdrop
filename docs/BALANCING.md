@@ -9,7 +9,7 @@ HAProxy исключает копию из пула, после двух усп�
 
 Конфигурация находится в `haproxy/haproxy.cfg`. Для каждой копии API установлены
 лимиты 0,75 CPU и 384 МиБ памяти. Для проверки запущенного сервиса выполните
-`python3 scripts/load.py --port 80`. Если поменяли HTTP_PORT, укажите его значение.
+`python3 scripts/load.py --port 8443`. Если поменяли HTTPS_PORT, укажите его значение.
 
 ## Kubernetes
 
@@ -17,7 +17,7 @@ HAProxy исключает копию из пула, после двух усп�
 Сервис без ClusterIP возвращает адреса подов через DNS. Доступен только
 `GET /api/hello`, которому не нужны хранилища.
 
-Для запуска нужны Bash, Docker (linux/amd64), kind и kubectl.
+Сначала выполняю `python3 scripts/cert.py`, если сертификат ещё не создан. Для запуска нужны Bash, Docker (linux/amd64), kind и kubectl.
 
 ```bash
 export KUBECONFIG="$(mktemp -d)/config"
@@ -26,11 +26,12 @@ docker build -t docdrop-api:local api
 docker pull haproxy:3.0-alpine
 docker save --platform linux/amd64 docdrop-api:local haproxy:3.0-alpine | docker exec -i docdrop-lb-control-plane ctr -n k8s.io images import --platform linux/amd64 -
 kubectl create namespace docdrop-lb
+kubectl -n docdrop-lb create secret generic docdrop-tls --from-file=site.pem=private/tls/site.pem
 kubectl -n docdrop-lb apply -f k8s/balance.yml
 kubectl -n docdrop-lb rollout status deployment/api
 kubectl -n docdrop-lb rollout status deployment/balance
 kubectl -n docdrop-lb get pods
-kubectl -n docdrop-lb port-forward deployment/balance 9086:8080
+kubectl -n docdrop-lb port-forward deployment/balance 9086:8443
 ```
 
 Во втором терминале выполните `python3 scripts/load.py`. По умолчанию используется порт 9086.
@@ -38,7 +39,7 @@ kubectl -n docdrop-lb port-forward deployment/balance 9086:8080
 ## Нагрузочный тест
 
 Скрипт отправляет 40 запросов в четыре потока и группирует ответы по полю
-`instance`. В таблице приведены результаты локального запуска без обращения к БД.
+`instance`. В таблице приведены результаты исходного HTTP-запуска без обращения к БД.
 
 | Стенд | HTTP 200 | Первая копия | Вторая копия | p95 |
 |---|---:|---:|---:|---:|

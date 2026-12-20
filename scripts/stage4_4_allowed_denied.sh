@@ -11,7 +11,7 @@ for pair in "frontend haproxy 8080" "haproxy api-1 8000" "api-1 pg-primary 5432"
             "worker-1 pg-primary 5432" "worker-2 rabbit-3 5672" "pg-standby pg-primary 5432" "rabbit-2 rabbit-1 25672"; do
   firewall/probe.sh $pair || ALLOWED_OK=1
 done
-show "code $URL/api/hello; echo '  ← сайт с ноутбука (host → frontend:80)'"
+show "code $URL/api/hello; echo '  ← сайт с ноутбука (host → frontend:443)'"
 
 echo; echo "--- Не разрешено (должно НЕ проходить)"
 DENIED_OK=0

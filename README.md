@@ -8,18 +8,19 @@
 
 **Команда:** Рафаэль Фаттахов — приложение, Саид Мирзоев — инфраструктура.
 
-## Запуск в 3 команды
+## Запуск
 
-Нужны Docker и Docker Compose (Docker Desktop на Mac/Windows или Docker Engine на Linux).
+Нужны Python 3, OpenSSL, Docker и Docker Compose (Docker Desktop на Mac/Windows или Docker Engine на Linux).
 
 ```bash
 cp .env.example .env
+python3 scripts/cert.py
 docker compose up -d --build --wait
 firewall/apply.sh
 ```
 
-Откройте <http://localhost>. Дождитесь готовности сервисов.
-Если порт 80 занят, поменяйте `HTTP_PORT` в `.env`.
+После запуска открываю <https://localhost:8443>. [Замена и отзыв сертификата](docs/TLS.md).
+Если порт 8443 занят, меняю `HTTPS_PORT` в `.env`.
 
 
 Остановить: `docker compose down` (данные сохранятся), `docker compose down -v` (с удалением данных).
@@ -55,7 +56,7 @@ firewall/apply.sh
 ## Что внутри
 
 ```
-браузер → frontend (nginx :80) → HAProxy → api-1 / api-2 ─┬─ Postgres: pg-primary → pg-standby (репликация)
+браузер → frontend (nginx :443) → HAProxy → api-1 / api-2 ─┬─ Postgres: pg-primary → pg-standby (репликация)
                                                           ├─ Redis (сессии, кеш, AOF)
                                                           └─ RabbitMQ: rabbit-1/2/3 (quorum-очередь files)
                                                                    └→ worker-1 / worker-2 (проверка файлов)

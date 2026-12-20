@@ -4,7 +4,8 @@
 
 cd "$(dirname "$0")/.." || exit 1     # все пути — от корня репозитория
 set -a; [ -f .env ] && . ./.env; set +a  # пароли и порт берём из .env
-URL="http://localhost:${HTTP_PORT:-80}"
+URL="https://localhost:${HTTPS_PORT:-8443}"
+curl() { command curl --cacert private/tls/site.crt "$@"; }
 TMP=$(mktemp -d /tmp/docdrop.XXXX)     # cookie и тестовые файлы
 FAILED=0
 

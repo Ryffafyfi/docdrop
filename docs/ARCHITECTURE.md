@@ -7,7 +7,7 @@ flowchart LR
     user([Браузер<br/>ноутбук])
 
     subgraph front["front-net 10.1.1.0/28"]
-        fe["frontend<br/>nginx :80<br/>10.1.1.2"]
+        fe["frontend<br/>nginx :443<br/>10.1.1.2"]
         lb["HAProxy :8080<br/>10.1.1.5"]
         a1f["api-1<br/>10.1.1.3"]
         a2f["api-2<br/>10.1.1.4"]
@@ -24,7 +24,7 @@ flowchart LR
         rb["RabbitMQ<br/>rabbit-1/2/3<br/>10.1.2.9–11"]
     end
 
-    user -- "HTTP :80" --> fe
+    user -- "HTTPS :443" --> fe
     fe -- ":8080" --> lb
     lb -- ":8000" --> a1f & a2f
     a1f -.- a1b

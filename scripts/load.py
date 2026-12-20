@@ -3,13 +3,14 @@ import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import json
+import ssl
 from time import perf_counter
 from urllib.request import urlopen
 
 
 def request(url):
     start = perf_counter()
-    with urlopen(url, timeout=5) as response:
+    with urlopen(url, timeout=5, context=tls) as response:
         data = json.load(response)
         if response.status != 200 or data["message"] != "Hello from DocDrop API":
             raise ValueError("Unexpected response from DocDrop")
@@ -20,7 +21,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=9086)
     args = parser.parse_args()
-    url = f"http://127.0.0.1:{args.port}/api/hello"
+    tls = ssl.create_default_context(cafile="private/tls/site.crt")
+    url = f"https://127.0.0.1:{args.port}/api/hello"
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(request, [url] * 40))
     counts = Counter(name for name, _ in results)

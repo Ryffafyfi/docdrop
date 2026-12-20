@@ -56,7 +56,7 @@ data:
         parse-resolv-conf
         hold valid 2s
     frontend demo
-        bind :8080
+        bind :8443 ssl crt /tls/site.pem ssl-min-ver TLSv1.2
         http-request deny unless { method GET } { path /api/hello }
         default_backend pods
     backend pods
@@ -81,7 +81,10 @@ spec:
           image: haproxy:3.0-alpine
           imagePullPolicy: Never
           volumeMounts:
+            - {name: tls, mountPath: /tls, readOnly: true}
             - {name: config, mountPath: /usr/local/etc/haproxy}
       volumes:
+        - name: tls
+          secret: {secretName: docdrop-tls}
         - name: config
           configMap: {name: balance}
