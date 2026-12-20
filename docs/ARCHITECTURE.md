@@ -26,7 +26,7 @@ flowchart LR
         rb["RabbitMQ<br/>rabbit-1/2/3<br/>10.1.2.9–11"]
     end
 
-    user -- "HTTPS :443" --> fe
+    user -- "HTTPS :8443 → :443" --> fe
     fe -- ":8080" --> lb
     lb -- ":8000" --> a1f & a2f
     a1f -.- a1b
@@ -40,15 +40,33 @@ flowchart LR
     pgp -- "потоковая репликация" --> pgs
 ```
 
-У api два сетевых интерфейса (пунктир — это один и тот же контейнер): api — единственный «мост»
-между витриной и данными. frontend к сети данных не подключён вообще.
+Пунктир соединяет два интерфейса одного контейнера API. В обе сети также входит Prometheus. Контейнер frontend подключён только к front-net.
+
+## Метрики и журналы
+
+```mermaid
+flowchart LR
+    admin[Оператор] -->|HTTPS 3443| web[nginx]
+    web -->|3000| graph[Grafana]
+    graph -->|PromQL| prom[Prometheus]
+    prom -->|опрос| targets[API, worker, HAProxy, RabbitMQ]
+    prom -->|опрос| exporters[Linux, nginx, Redis, PostgreSQL]
+    logs[Журналы Docker] --> collector[scripts/logs.py]
+    collector -->|NDJSON| ls[Logstash]
+    ls -->|индексация| es[(Elasticsearch)]
+    ls -->|warning / alert| console[Консоль]
+    graph -->|поиск| es
+    kib[Kibana] --> es
+```
+
+Компоненты ELK доступны внутри `obs`. Сборщик запускаю на хосте. Состав всех трёх сетей приведён в [сетевом плане](NETWORK.md).
 
 ## Компоненты
 
 | Компонент | Что делает | Технология | Копий | Чья зона |
 | --- | --- | --- | --- | --- |
 | haproxy | распределяет запросы между api-1 и api-2 | HAProxy 3.0 | 1 | B |
-| frontend | отдаёт страницу `index.html`, проксирует `/api/` и короткие ссылки `/<token>` на HAProxy, единственный открытый порт | nginx + ModSecurity + OWASP CRS | 1 | A |
+| frontend | отдаёт страницу `index.html`, проксирует `/api/` и короткие ссылки `/<token>` на HAProxy, также принимает HTTPS для Grafana на отдельном порту | nginx + ModSecurity + OWASP CRS | 1 | A |
 | api | REST API: загрузка, список, метаданные, переименование, продление, удаление, скачивание по короткой ссылке; сессии | Python 3.12, FastAPI | 2 | A |
 | worker | фоновая проверка файлов, счётчик скачиваний, журнал событий | Python 3.12, pika | 2 | A |
 | pg-primary / pg-standby | источник истины: таблицы `files` и `events`; standby — горячая копия | PostgreSQL 17, потоковая репликация | 2 | B |
@@ -76,7 +94,7 @@ sequenceDiagram
     A->>R: сессия: EXPIRE session:{sid} (или создать новую, Set-Cookie sid)
     A->>P: INSERT INTO files (... status='pending')
     A->>Q: событие file_uploaded {token} (ждём подтверждения брокера)
-    A-->>B: 201 {token, link: /<token>, status: pending}  (token — 24 буквы и цифры, файл хранится 1 час)
+    A-->>B: 201 {token, link: /<token>, status: pending}  (token — 24 буквы и цифры, ссылка действует 1 час)
     Note over A,Q: если брокер недоступен — строка удаляется (компенсация), ответ 503
 ```
 
@@ -88,6 +106,7 @@ sequenceDiagram
     participant W as worker-1/worker-2
     participant P as Postgres
     participant R as Redis
+    participant A as API
     participant B as Браузер
     Q->>W: file_uploaded {token}
     W->>P: SELECT filename, size, content
@@ -95,9 +114,9 @@ sequenceDiagram
     W->>P: UPDATE files SET status = clean / rejected, sha256<br/>INSERT INTO events
     W->>R: DEL file:{token} (кеш устарел)
     W->>Q: ack (только после коммита в БД)
-    loop раз в секунду, пока pending
-        B->>R: GET /api/files/{token} → кеш, при промахе Postgres (cache-aside)
-    end
+    B->>A: GET /api/files через nginx и HAProxy
+    A->>P: SELECT списка по session_id
+    A-->>B: список со статусом проверки
 ```
 
 ## Поток 3. Скачивание
@@ -126,6 +145,6 @@ sequenceDiagram
 - **Сессии аккаунта**: случайный `sid` (32 байта) в cookie `Secure; HttpOnly; SameSite=Lax`, запись в Redis. Чужой файл → 404, а не 403.
 - **Cache-aside** для метаданных: чтение — Redis → Postgres → запись в Redis на 60 с; любая запись — `DEL` ключа.
 - **Асинхронная проверка через брокер**: загрузка не ждёт проверки; если worker упал — сообщение не потеряется (ack после коммита).
-- **Две копии api и worker**: HAProxy и брокер сами распределяют работу; отказ одной копии пользователь не замечает.
-- **Postgres primary + standby**: клиенты знают оба адреса и сами находят тот, где можно писать (`target_session_attrs=read-write`).
+- **Две копии api и worker**: HAProxy и брокер сами распределяют работу; до исключения неисправной копии возможны ошибки и задержки.
+- **Postgres primary + standby**: после ручного повышения реплики клиенты при новом соединении выбирают доступный узел для записи (`target_session_attrs=read-write`).
 - **RabbitMQ из трёх узлов + quorum-очередь**: очередь живёт, пока работает большинство (2 из 3).

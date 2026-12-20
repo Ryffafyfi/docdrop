@@ -3,18 +3,36 @@
 # Работает в bash 3.2 (macOS), в Linux и в Git Bash/WSL.
 
 cd "$(dirname "$0")/.." || exit 1     # все пути — от корня репозитория
-set -a; [ -f .env ] && . ./.env; set +a  # пароли и порт берём из .env
+if ! python3 -c 'import sys' >/dev/null 2>&1; then
+  python3() { python "$@"; }
+fi
+set -a; [ -f .env ] && source <(sed 's/\r$//' .env); set +a  # пароли и порт берём из .env
 URL="https://localhost:${HTTPS_PORT:-8443}"
 curl() {
   local login=()
   if [ -f private/demo.txt ]; then
     login=(--netrc-file "$TMP/auth.netrc")
   fi
-  command curl --cacert private/tls/site.crt "${login[@]}" "$@"
+  # Повторяю запрос только при явном отказе WAF до передачи в приложение.
+  local headers result delay rc
+  headers=$(mktemp "$TMP/headers.XXXXXX") || return 1
+  result="$headers.body"
+  command curl --cacert private/tls/site.crt "${login[@]}" -D "$headers" "$@" >"$result"
+  rc=$?
+  delay=$(awk 'tolower($1)=="retry-after:" {gsub(/\r/,"",$2); print $2}' "$headers")
+  if { [ "$rc" = 0 ] || [ "$rc" = 22 ]; } && grep -q '^HTTP/[^ ]* 429 ' "$headers" && [[ "$delay" =~ ^([1-9]|[1-5][0-9]|60)$ ]]; then
+    echo "Лимит WAF, жду $((delay + 4)) с" >&2
+    sleep "$((delay + 4))"
+    command curl --cacert private/tls/site.crt "${login[@]}" "$@" >"$result"
+    rc=$?
+  fi
+  cat "$result"
+  rm -f "$headers" "$result"
+  return "$rc"
 }
 TMP=$(mktemp -d /tmp/docdrop.XXXX)     # cookie и тестовые файлы
 if [ -f private/demo.txt ]; then
-  awk '$1=="owner" {print "machine localhost login owner password " $2}' private/demo.txt > "$TMP/auth.netrc"
+  awk '$1=="owner" {sub(/\r$/, "", $2); print "machine localhost login owner password " $2}' private/demo.txt > "$TMP/auth.netrc"
 fi
 FAILED=0
 
@@ -91,25 +109,25 @@ wait_checked() {
 # Какой из узлов Postgres сейчас primary (тот, что не в режиме восстановления)
 pg_primary() {
   for node in pg-primary pg-standby; do
-    if [ "$(docker exec "$node" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc 'SELECT pg_is_in_recovery()' 2>/dev/null)" = f ]; then
+    if [ "$(docker compose exec -T "$node" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc 'SELECT pg_is_in_recovery()' 2>/dev/null)" = f ]; then
       echo "$node"; return 0
     fi
   done
   return 1
 }
 
-sql() { docker exec "$(pg_primary)" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"; }
-sql_value() { docker exec "$(pg_primary)" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "$1"; }
-redis_cli() { docker exec redis redis-cli "$@"; }
+sql() { docker compose exec -T "$(pg_primary)" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"; }
+sql_value() { docker compose exec -T "$(pg_primary)" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "$1"; }
+redis_cli() { docker compose exec -T redis redis-cli "$@"; }
 
 # Текущее время в секундах с долями (date +%s.%N на macOS не работает)
 now() { python3 -c 'import time; print(time.time())'; }
 elapsed() { python3 -c "print(f'{$2 - $1:.1f}')"; }
 
-# Ждать, пока все контейнеры станут healthy (до 3 минут)
+# Ждать готовности двух пар API и worker (до 3 минут)
 wait_healthy() {
   for _ in $(seq 1 90); do
-    if ! docker compose ps -a --format '{{.Status}}' | grep -qv '(healthy)'; then return 0; fi
+    if [ "$(docker compose ps --format '{{.Health}}' api-1 api-2 worker-1 worker-2 | tr -d '\r' | grep -cx healthy)" = 4 ]; then return 0; fi
     sleep 2
   done
   docker compose ps -a; return 1
