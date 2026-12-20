@@ -1,19 +1,20 @@
-# Сеть и firewall (этап 4)
+# Сеть и firewall
 
-Зона ответственности: **студент B**. Файлы: `docker-compose.yml` (раздел `networks`), `firewall/`.
+Настройки — `docker-compose.yml` (раздел `networks`), `firewall/`.
 
 ## Сегменты
 
-Подсеть данных расширил до /27 для экспортёров. В отдельной внутренней сети obs соединяю Grafana, Prometheus и Node Exporter. Адреса и разрешения мониторинга перечислены в firewall/hosts.txt и firewall/rules.txt.
+Подсеть данных расширил до /27 для экспортёров. В отдельной внутренней сети obs соединяю Grafana, Prometheus, Node Exporter и компоненты ELK. Адреса и разрешения мониторинга перечислены в firewall/hosts.txt и firewall/rules.txt.
 
 | Сегмент | Подсеть | Выход наружу | Кто внутри | Зачем |
 | --- | --- | --- | --- | --- |
 | `front-net` | 10.1.1.0/28 | да (443 и 3443 frontend на loopback) | frontend, haproxy, api-1, api-2, prometheus, grafana, nginx-exporter | «витрина»: сюда приходит пользователь |
 | `back-net` | 10.1.2.0/27 | **нет** (`internal: true`) | api-1, api-2, worker-1, worker-2, pg-primary, pg-standby, redis, rabbit-1..3, prometheus, экспортёры PostgreSQL и Redis | данные и фоновая обработка |
+| `obs` | назначается Docker | **нет** (`internal: true`) | prometheus, node, grafana, elasticsearch, logstash, kibana | метрики и события |
 
-Главная идея: **frontend вообще не подключён к сети с данными**. Даже если nginx взломают,
+**frontend вообще не подключён к сети с данными**. Даже если nginx взломают,
 напрямую до Postgres и Redis ему не достучаться: пакет может уйти только через шлюз Docker-машины,
-а там его отбрасывает firewall (и изоляция internal-сети Docker). api — единственный «мост» между сегментами.
+а там его отбрасывает firewall (и изоляция internal-сети Docker). В обеих сетях работают API и Prometheus. Доступ Prometheus к приложениям нужен для внутреннего опроса метрик.
 
 ### IP-план
 
@@ -32,8 +33,13 @@
 | pg-standby | — | 10.1.2.7 |
 | redis | — | 10.1.2.8 |
 | rabbit-1 / rabbit-2 / rabbit-3 | — | 10.1.2.9 / .10 / .11 |
+| prometheus | 10.1.1.6 | 10.1.2.12 |
+| nginx-exporter | 10.1.1.7 | — |
+| grafana | 10.1.1.8 | — |
+| redis-exporter | — | 10.1.2.13 |
+| primary-exporter / standby-exporter | — | 10.1.2.14 / .15 |
 
-## Firewall: как устроен
+## Как устроен firewall
 
 - Это **iptables** на Docker-машине (на Linux — сам хост, на Mac/Windows — виртуалка Docker Desktop).
 - Трафик между контейнерами проходит через цепочку `FORWARD`, а она первым делом вызывает
@@ -70,6 +76,12 @@
 | pg-standby ↔ pg-primary | | TCP 5432 | репликация (в обе стороны — чтобы после failover вернуть схему) |
 | rabbit-N ↔ rabbit-M | | TCP 4369, 25672, 35672–35682 | кластер: epmd, межузловой порт, CLI-утилиты |
 | ответы на разрешённые соединения | | любой | `ESTABLISHED,RELATED` |
+| frontend | grafana | TCP 3000 | доступ к панели через nginx |
+| prometheus | api, worker, haproxy, rabbit | TCP 8000, 9101, 8404, 15692 соответственно | метрики сервисов |
+| prometheus | nginx-exporter, redis-exporter, экспортёры PostgreSQL | TCP 9113, 9121, 9187 соответственно | метрики экспортёров |
+| nginx-exporter | frontend | TCP 8082 | stub_status |
+| redis-exporter | redis | TCP 6379 | состояние кеша |
+| primary-exporter, standby-exporter | соответствующий узел PostgreSQL | TCP 5432 | состояние БД |
 | **всё остальное** | | | **LOG + DROP** |
 
 ### Явные запреты (`firewall/deny.txt`, 18 правил)
@@ -83,8 +95,7 @@
 | worker-1, worker-2 | rabbit-1..3 | 15672 | то же для worker'а |
 | redis | pg-primary, pg-standby | 5432 | хранилища не общаются между собой |
 
-Кроме них запрещено всё остальное: frontend → что угодно в back-net, любой контейнер → интернет,
-ping между контейнерами, любые другие порты.
+Цепочка отбрасывает остальной пересылаемый трафик с адресами из `10.1.0.0/16`. Отдельная сеть `obs` изолирована настройками Docker. Правила из этой цепочки сами по себе не контролируют весь трафик внутри `obs`.
 
 ## Как проверить
 

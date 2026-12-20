@@ -1,120 +1,90 @@
-# DocDrop — сервис передачи документов
+# DocDrop
 
-Репозиторий: <https://github.com/Ryffafyfi/docdrop>
+Передача документов по временной ссылке. Владелец загружает файл, получает ссылку и управляет документом в своей сессии. Получателю достаточно ссылки. Она работает после фоновой проверки и по умолчанию действует один час.
 
-Пользователь загружает документ и получает ссылку. По ссылке файл может скачать кто угодно —
-но только после автоматической проверки (белый список расширений, размер, SHA-256).
-Для управления документами вхожу в аккаунт. [Пользователи, роли и доступ по IP](docs/ACCESS.md).
+[Архитектура](docs/ARCHITECTURE.md) · [Доступ](docs/ACCESS.md) · [Сети](docs/NETWORK.md) · [Надёжность](docs/SLO.md) · [Метрики](docs/MONITORING.md) · [Журналы](docs/EVENTS.md)
 
-**Команда:** Рафаэль Фаттахов — приложение, Саид Мирзоев — инфраструктура.
+## Как проходит загрузка
 
-## Запуск
+```mermaid
+flowchart LR
+    client[Браузер] -->|HTTPS| edge[nginx и WAF]
+    edge --> lb[HAProxy]
+    lb --> api[FastAPI × 2]
+    api -->|сессии и кеш| redis[(Redis)]
+    api -->|файл и метаданные| pg[(PostgreSQL)]
+    pg -->|репликация| replica[(Standby)]
+    api -->|задача| mq[RabbitMQ × 3]
+    mq --> worker[Worker × 2]
+    worker -->|результат| pg
+    worker -->|сброс кеша| redis
+```
 
-Нужны Python 3, OpenSSL, Docker и Docker Compose (Docker Desktop на Mac/Windows или Docker Engine на Linux).
+API сохраняет файл в PostgreSQL и публикует задачу в очереди `files`. Ответ `201` означает, что загрузка принята. Пока статус `pending`, скачивание возвращает `409`. Обработчик проверяет размер и расширение, вычисляет SHA-256 и сохраняет результат. Скачать можно только файл со статусом `clean`.
+
+Допустимы PDF, DOCX, TXT, PNG и JPG размером до 5 МиБ. Антивирусной проверки содержимого нет. Для демонстрации используйте тестовые документы.
+
+## Быстрый запуск
+
+Нужны Docker с Linux-контейнерами и Compose v2, Python 3.10+ и OpenSSL. В Windows подходит OpenSSL из Git for Windows. Команды выполняйте из корня репозитория. Если интерпретатор называется `python3`, замените `python` в командах.
 
 ```bash
-python3 scripts/setup.py
+python scripts/setup.py
 docker compose up -d --build --wait
+docker compose ps
 ```
 
-Для сбора журналов оставляю во втором терминале `python scripts/logs.py`.
+В отдельном терминале оставьте запущенным сборщик журналов.
 
-На выделенном Linux-стенде применяю правила командой `bash firewall/apply.sh`. Она изменяет iptables хоста Docker.
-
-После запуска открываю <https://localhost:8443>. [Замена и отзыв сертификата](docs/TLS.md).
-Если порты заняты, настраиваю `GRAFANA_PORT` и `HTTPS_PORT` в `.env`.
-
-
-Остановить: `docker compose down` (данные сохранятся), `docker compose down -v` (с удалением данных).
-
-## Как показать каждый пункт требований
-
-Каждый скрипт печатает команды и их вывод, а в конце — PASS или FAIL. Разрушающие (этап 5) сами возвращают стенд в исходное состояние.
-
-| Пункт | Команда |
-| --- | --- |
-| 2.1 hello-world | `scripts/stage2_1_hello.sh` |
-| 2.2 отдельные сервисы | `scripts/stage2_2_services.sh` |
-| 2.3 docker-compose | `docker compose up -d --build --wait && docker compose ps` |
-| 2.4 БД, кеш, брокер | `scripts/stage2_4_infra.sh` |
-| 3.1 INSERT/SELECT/UPDATE/DELETE | `scripts/stage3_1_crud.sh` |
-| 3.2 SQL-схема | `scripts/stage3_2_schema.sh` |
-| 3.3 кеш Redis | `scripts/stage3_3_cache.sh` |
-| 3.4 брокер RabbitMQ | `scripts/stage3_4_broker.sh` |
-| сессии | `scripts/stage3_sessions.sh` |
-| 4.1 сегменты сети | `scripts/stage4_1_segments.sh` |
-| 4.2 firewall управляет связью | `scripts/stage4_2_firewall.sh` |
-| 4.3 все правила | `firewall/show.sh` |
-| 4.4 разрешённое проходит, запрещённое нет | `scripts/stage4_4_allowed_denied.sh` |
-| 4.5 снятие правила ломает, возврат чинит | `scripts/stage4_5_break_rule.sh` (вручную: `firewall/break.sh api redis`, `firewall/fix.sh`) |
-| 5.1 failover PostgreSQL | `scripts/failover_pg.sh` |
-| 5.2 failover RabbitMQ | `scripts/failover_rabbit.sh` |
-| отказ api и worker | `scripts/failover_app.sh` |
-| 5.3 бэкап и восстановление | `scripts/stage5_3_backup_restore.sh` (вручную: `backup/backup.sh`, `backup/restore.sh`) |
-| отказ Redis (известный риск) | `scripts/failover_redis.sh` |
-
-Если стенд сломался: `scripts/pg_reset.sh`, `docker compose up -d --wait`, `firewall/apply.sh`.
-
-## Что внутри
-
-```
-браузер → frontend (nginx :443) → HAProxy → api-1 / api-2 ─┬─ Postgres: pg-primary → pg-standby (репликация)
-                                                          ├─ Redis (сессии, кеш, AOF)
-                                                          └─ RabbitMQ: rabbit-1/2/3 (quorum-очередь files)
-                                                                   └→ worker-1 / worker-2 (проверка файлов)
+```bash
+python scripts/logs.py
 ```
 
-Сети: `front-net` 10.1.1.0/28 (frontend, haproxy, api) и `back-net` 10.1.2.0/28 (всё с данными, без выхода наружу).
-Firewall (iptables) пропускает только соединения из матрицы `firewall/rules.txt`.
-
-[Метрики, Grafana и проверка источников](docs/MONITORING.md)
-
-[Журналы и уведомления](docs/EVENTS.md)
-
-## Структура репозитория
-
-| Путь | Что это | Чья зона |
+| Сервис | Локальный адрес | Вход |
 | --- | --- | --- |
-| `frontend/` | `index.html` (страница на чистом JS) и `nginx.conf` | A |
-| `api/app.py` | API на FastAPI: загрузка, список, кеш, сессии, скачивание | A |
-| `worker/worker.py` | фоновая проверка файлов из очереди | A |
-| `db/init.sql` | схема БД: таблицы `files` и `events` | A |
-| `docker-compose.yml` | 22 контейнера, сети, тома | B |
-| `frontend/`, `tests/waf.py` | [WAF и ограничение частоты запросов](docs/WAF.md) | A, B |
-| `haproxy/`, `k8s/` | [Балансировка запросов и проверка нагрузки](docs/BALANCING.md) | B |
-| `postgres/` | роль узла (primary/standby) и пользователь репликации | B |
-| `rabbitmq/` | конфиг кластера и erlang cookie | B |
-| `firewall/` | правила (`rules.txt`, `hosts.txt`) и скрипты `apply/show/break/fix/reset/probe` | B |
-| `backup/` | `backup.sh` и `restore.sh` | B |
-| `scripts/` | демонстрация пунктов требований: `stage2_*`, `stage3_*` (A), `stage4_*`, `stage5_*`, `failover_*` (B) | A / B |
-| `docs/` | документация (ниже) | A / B |
-| `presentation/` | `predzashchita.pptx` — презентация к предзащите | общая |
+| DocDrop | [localhost:8443](https://localhost:8443) | Учебные аккаунты из `private/demo.txt` |
+| Grafana | [Панель DocDrop](https://localhost:3443/d/docdrop) | `admin` и значение `GRAFANA_PASSWORD` из `.env` |
 
-## Граница ответственности
+При первом запуске `setup.py` создаёт локальные пароли, учётные записи и самоподписанный сертификат. Сохраняйте `.env` и `private/` вместе с локальными томами. Не публикуйте их и не показывайте пароли при демонстрации. [Как заменить сертификат](docs/TLS.md).
 
-- **Студент A, Рафаэль Фаттахов — «Приложение»:** `frontend/`, `api/`, `worker/`, `db/init.sql`,
-  `docs/JUSTIFICATION.md`, `docs/ARCHITECTURE.md`, скрипты `stage2_*` и `stage3_*`.
-- **Студент B, Саид Мирзоев — «Инфраструктура»:** `docker-compose.yml`, `postgres/`, `rabbitmq/`, `firewall/`,
-  `backup/`, `docs/NETWORK.md`, `docs/SLO.md`, скрипты `stage4_*`, `stage5_*`, `failover_*`, `pg_reset.sh`.
-- **Контракт между ними** — переменные из `.env.example`:
+По умолчанию оба входа привязаны к `127.0.0.1`. При необходимости задайте `HTTPS_PORT` и `GRAFANA_PORT` в `.env` перед запуском. Для тестов Python с нестандартным портом приложения задайте `HTTPS_PORT` и в окружении терминала. Для параллельной копии на одном Docker-хосте также нужны отдельные имена контейнеров, сетей, проекта и непересекающиеся подсети.
 
-  | Переменная | Что это |
-  | --- | --- |
-  | `DATABASE_URL` | строка подключения к Postgres с двумя хостами и `target_session_attrs=read-write` |
-  | `REDIS_URL` | адрес Redis с паролем |
-  | `RABBITMQ_HOSTS`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | список узлов кластера и учётная запись |
+На Linux проверьте доступ контейнерных пользователей к подключённым каталогам `private/auth` и `private/logs`. Адресно предоставьте права чтения при необходимости. При обновлении работающей Grafana перезапустите её после изменения источников данных.
 
-  Приложение знает про инфраструктуру только это. B может перенести Postgres на другой хост или добавить
-  узел RabbitMQ, не трогая код A; A может менять код, не трогая compose (кроме нового сервиса).
+## Проверка
 
-**Баланс объёма.** Часть B получилась тяжелее (репликация, кластер, firewall, бэкапы), поэтому
-`docs/ARCHITECTURE.md` (общая схема и потоки) и общая библиотека скриптов `scripts/lib.sh` перенесены в зону A.
+| Что проверяю | Команда | Ожидаемый результат |
+| --- | --- | --- |
+| Обе копии API | `bash scripts/stage2_1_hello.sh` | В ответах есть `api-1` и `api-2` |
+| Сегменты Docker | `python tests/networks.py` | Состав трёх сетей соответствует Compose |
+| Роли и IP | `python tests/access.py` | Тесты разрешений и запретов проходят |
+| Работа с файлом | `python tests/live.py` | Загрузка, кеш, переименование, скачивание, изоляция и удаление |
+| Фильтрация | `python tests/waf.py` | 405, 403, 429 и восстановление доступа |
+| Балансировка | `python scripts/load.py --port 8443` | Две копии API отвечают на десять запросов |
+| Метрики | `python tests/metrics.py` | Доступны 15 целей и панель Grafana |
+| События | `python tests/events.py` | Все источники, свежие warning и alert после [проверки уведомлений](docs/EVENTS.md) |
 
-## Документы
+Для `access.py` и `live.py` установите в виртуальном окружении зависимости командой `python -m pip install -r api/requirements.txt httpx`. Для скриптов Bash нужны Bash и curl. В Windows используйте Git Bash.
 
-| Документ | О чём |
-| --- | --- |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | схема контейнеров и сетей, роли, три потока: загрузка → проверка → скачивание |
-| [docs/JUSTIFICATION.md](docs/JUSTIFICATION.md) | целесообразность микросервисов по таблице семинара 2 |
-| [docs/NETWORK.md](docs/NETWORK.md) | сегменты, IP-план, матрица firewall, как проверить |
-| [docs/SLO.md](docs/SLO.md) | SLI, SLO, MTBF, MTTR (измеренные), RPO, RTO, бэкапы, риски |
+**Лимит приложения — десять запросов с IP за скользящие 60 секунд.** Перед каждой проверкой WAF и балансировки закройте вкладки DocDrop и выдержите 65 секунд без запросов. Статические файлы тоже расходуют квоту. Дайте Prometheus накопить несколько опросов, а Kibana и Logstash — завершить запуск.
+
+## Состав стенда
+
+В Compose работают 22 контейнера. Вход и приложение занимают шесть, хранилища и брокер — шесть, мониторинг — семь, стек ELK — три. Сборщик журналов работает на хосте.
+
+| Область | Реализация | Подробнее |
+| --- | --- | --- |
+| Приложение | `api/`, `worker/`, `db/`, `frontend/` | [Границы сервисов](docs/JUSTIFICATION.md) и [права пользователей](docs/ACCESS.md) |
+| HTTPS и защита | nginx, ModSecurity, OWASP CRS, njs | [TLS](docs/TLS.md) и [правила WAF](docs/WAF.md) |
+| Маршрутизация | HAProxy, отдельный пример с двумя подами в Kubernetes | [Балансировка и нагрузка](docs/BALANCING.md) |
+| Данные | PostgreSQL primary и standby, Redis с AOF, quorum-очередь RabbitMQ | [Цели и ограничения](docs/SLO.md) |
+| Сети | `front-net` 10.1.1.0/28, `back-net` 10.1.2.0/27, внутренняя `obs` | [Адреса и firewall](docs/NETWORK.md) |
+| Наблюдение | Prometheus, Grafana, экспортёры, Elasticsearch, Logstash, Kibana | [Метрики](docs/MONITORING.md) и [журналы](docs/EVENTS.md) |
+
+## Эксплуатация
+
+Для остановки сборщика нажмите Ctrl+C. Команда `docker compose down` останавливает стенд и сохраняет именованные тома.
+
+[Сценарии проверки и восстановления](docs/CHECKS.md) включают остановку компонентов, изменение сетевых правил и восстановление базы. Выполняйте такие опыты только на отдельном стенде с тестовыми данными. Включение firewall меняет iptables хоста Docker.
+
+**Команда** · Рафаэль Фаттахов — приложение и обработка документов. Саид Мирзоев — инфраструктура и эксплуатация.
