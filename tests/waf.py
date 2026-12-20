@@ -37,5 +37,5 @@ if __name__ == "__main__":
     if not retry or not retry.isdigit() or not 1 <= int(retry) <= 60:
         raise SystemExit("Expected Retry-After in seconds")
     print(f"Retry-After: {retry}", flush=True)
-    time.sleep(int(retry) + 1)
+    time.sleep(int(retry) + 4)
     check("GET", "/api/hello", 200)

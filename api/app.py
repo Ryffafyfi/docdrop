@@ -42,10 +42,11 @@ RABBIT_NODES = [
 ]
 
 from fastapi import Depends
-from security import authorize, RIGHTS
+from security import authorize, RIGHTS, install
 
 app = FastAPI(title="DocDrop API", dependencies=[Depends(authorize)],
               docs_url=None, redoc_url=None, openapi_url=None)
+install(app)
 
 
 @app.get("/api/me")

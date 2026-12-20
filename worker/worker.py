@@ -56,7 +56,7 @@ def check_file(conn, token):
     status = "clean" if is_ok else "rejected"
     sha256 = hashlib.sha256(content).hexdigest()
     conn.execute("UPDATE files SET status = %s, sha256 = %s WHERE token = %s", (status, sha256, token))
-    return f"{filename} → {status}"
+    return status
 
 
 def count_download(conn, token):
@@ -79,21 +79,29 @@ def handle(event):
         cache.delete(f"file:{event['token']}")
     except redis.RedisError:
         print(f"[{INSTANCE}] Redis недоступен, ключ кеша истечёт сам через 60 с")
-    print(f"[{INSTANCE}] {event['type']} {event['token']}: {result}")
+    print(f"[{INSTANCE}] {event['type']}: {result}")
 
 
 def on_message(channel, method, properties, body):
     try:
         event = json.loads(body)
     except ValueError:
-        print(f"[{INSTANCE}] битое сообщение, выбрасываю: {body!r}")
+        print(f"[{INSTANCE}] битое сообщение, выбрасываю")
         channel.basic_reject(method.delivery_tag, requeue=False)
         return
     handle(event)  # если здесь ошибка (например, БД недоступна) — ack не будет
     channel.basic_ack(method.delivery_tag)
+    processed.inc()
+
+
+from prometheus_client import Counter, start_http_server
+
+processed = Counter("docdrop_processed", "Acknowledged messages")
+reconnects = Counter("docdrop_reconnects", "Worker reconnect attempts")
 
 
 def main():
+    start_http_server(9101)
     # Бесконечный цикл переподключения: брокер или узел кластера может упасть в любой момент
     while True:
         try:
@@ -108,7 +116,8 @@ def main():
                 pathlib.Path("/tmp/alive").touch()  # отметка для healthcheck: worker жив и подключён
         except Exception as error:
             # Неподтверждённое сообщение вернётся в очередь, когда соединение закроется
-            print(f"[{INSTANCE}] ошибка: {error!r}; переподключаюсь через 2 с")
+            print(f"[{INSTANCE}] ошибка: {type(error).__name__}; переподключаюсь через 2 с")
+            reconnects.inc()
             time.sleep(2)
 
 

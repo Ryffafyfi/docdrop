@@ -6,8 +6,8 @@
 -- покрывают и документы. В продакшене файлы лежали бы в S3, а здесь — только ссылка.
 CREATE TABLE files (
     id          BIGSERIAL PRIMARY KEY,
-    token       TEXT        NOT NULL UNIQUE,          -- секрет из ссылки /<token> (8 букв и цифр)
-    session_id  TEXT        NOT NULL,                 -- чья это загрузка (анонимная сессия)
+    token       TEXT        NOT NULL UNIQUE,          -- секрет из ссылки /<token> (24 буквы и цифры)
+    session_id  TEXT        NOT NULL,                 -- чья это загрузка (сессия аккаунта)
     filename    TEXT        NOT NULL,
     size        INTEGER     NOT NULL,
     content     BYTEA       NOT NULL,

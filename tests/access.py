@@ -1,4 +1,4 @@
-"""Запуск из корня: python tests/security_test.py. Сеть и хранилища не нужны."""
+"""Запуск из корня: python tests/access.py. Сеть и хранилища не нужны."""
 from pathlib import Path
 import sys
 import unittest

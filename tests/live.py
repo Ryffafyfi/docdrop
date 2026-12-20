@@ -17,7 +17,7 @@ def main():
                 delay = int(response.headers["Retry-After"])
                 assert 1 <= delay <= 60
                 print("Retry-After", delay)
-                time.sleep(delay + 1)
+                time.sleep(delay + 4)
                 response = client.request(method, path, auth=auth, **options)
             print(method, role, response.status_code)
             assert response.status_code == expected
