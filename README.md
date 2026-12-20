@@ -73,6 +73,7 @@ Firewall (iptables) пропускает только соединения из 
 | `worker/worker.py` | фоновая проверка файлов из очереди | A |
 | `db/init.sql` | схема БД: таблицы `files` и `events` | A |
 | `docker-compose.yml` | 12 контейнеров, сети, тома | B |
+| `frontend/`, `tests/waf.py` | [WAF и ограничение частоты запросов](docs/WAF.md) | A, B |
 | `haproxy/`, `k8s/` | [Балансировка запросов и проверка нагрузки](docs/BALANCING.md) | B |
 | `postgres/` | роль узла (primary/standby) и пользователь репликации | B |
 | `rabbitmq/` | конфиг кластера и erlang cookie | B |

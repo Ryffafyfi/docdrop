@@ -13,6 +13,12 @@ def main():
         def check(method, path, role, expected, **options):
             auth = (role, demo[role]) if role else None
             response = client.request(method, path, auth=auth, **options)
+            if response.status_code == 429:
+                delay = int(response.headers["Retry-After"])
+                assert 1 <= delay <= 60
+                print("Retry-After", delay)
+                time.sleep(delay + 1)
+                response = client.request(method, path, auth=auth, **options)
             print(method, role, response.status_code)
             assert response.status_code == expected
             return response

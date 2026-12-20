@@ -4,6 +4,11 @@ document.getElementById("refresh").onclick = loadFiles;
 const STATUS_TEXT = { pending: "проверяется", clean: "готов", rejected: "отклонён" };
 const MAX_SIZE = 5 * 1024 * 1024;
 
+function rateMessage(response) {
+  const seconds = Number(response.headers.get("Retry-After")) || 60;
+  return `Лимит 10 запросов в минуту с одного IP. Повторите через ${seconds} с.`;
+}
+
 async function api(method, path, data) {
   const options = { method };
   if (data instanceof FormData) {
@@ -13,6 +18,7 @@ async function api(method, path, data) {
     options.headers = { "Content-Type": "application/json" };
   }
   const response = await fetch(path, options);
+  if (response.status === 429) throw new Error(rateMessage(response));
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     throw new Error(error.detail || "HTTP " + response.status);
@@ -165,6 +171,10 @@ function timeLeft(expiresAt) {
 let rights = [];
 async function start() {
   const response = await fetch("/api/me");
+  if (response.status === 429) {
+    document.getElementById("role").textContent = rateMessage(response);
+    return;
+  }
   if (response.ok) {
     const me = await response.json();
     rights = me.methods;
