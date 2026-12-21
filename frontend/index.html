@@ -1,135 +1,45 @@
 <!doctype html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DocDrop</title>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DocDrop · Передача файлов</title><link rel="icon" href="data:,">
 <style>
-  /* Цвета — в переменных: тёмная тема просто переопределяет их */
-  :root {
-    --bg: #f4f6fb; --card: #ffffff; --text: #1d2433; --muted: #6b7385; --border: #e2e6ef;
-    --accent: #3563e9; --accent-soft: #e8eefe;
-    --ok: #1e8e4f; --ok-soft: #e3f5ea; --bad: #c8382f; --bad-soft: #fbe7e5; --wait: #a86a00; --wait-soft: #fdf1dc;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #12151c; --card: #1b2029; --text: #e7eaf0; --muted: #98a0b0; --border: #2c3341;
-      --accent: #6e93ff; --accent-soft: #232d48;
-      --ok: #5ccf8b; --ok-soft: #1b3326; --bad: #ff7a70; --bad-soft: #3a2020; --wait: #f0b54c; --wait-soft: #3a2f17;
-    }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 1000px; margin: 0 auto; padding: 40px 16px 24px; }
-  header { margin-bottom: 24px; }
-  h1 { margin: 0; font-size: 30px; letter-spacing: -0.5px; }
-  h1 span { color: var(--accent); }
-  h2 { margin: 0 0 12px; font-size: 18px; }
-  .lead { margin: 4px 0 0; color: var(--muted); }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px; margin-bottom: 16px;
-          box-shadow: 0 1px 2px rgba(0, 0, 0, .04); }
-
-  /* Зона загрузки: клик открывает выбор файла, файл можно и перетащить */
-  #drop { display: block; border: 2px dashed var(--border); border-radius: 12px; padding: 32px 16px; text-align: center;
-          cursor: pointer; transition: border-color .15s, background .15s; }
-  #drop:hover, #drop.over { border-color: var(--accent); background: var(--accent-soft); }
-  #drop strong { display: block; font-size: 17px; }
-  #drop small { color: var(--muted); }
-  #drop input { display: none; }
-
-  #message { min-height: 1.5em; margin: 10px 0 0; color: var(--bad); }
-  #result { display: none; }
-  .link-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
-  #link { flex: 1; min-width: 200px; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--accent);
-          font: 600 16px ui-monospace, Menlo, Consolas, monospace; text-decoration: none; word-break: break-all; }
-
-  button { border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: 8px;
-                    padding: 6px 12px; font: inherit; font-size: 14px; cursor: pointer; }
-  button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
-  button:disabled { opacity: .4; cursor: default; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button.primary:hover { color: #fff; filter: brightness(1.1); }
-  button.danger { color: var(--bad); border-color: var(--bad); }
-
-  /* Статусы — цветные «таблетки»; у «проверяется» мигает точка */
-  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; }
-  .badge.pending { color: var(--wait); background: var(--wait-soft); }
-  .badge.clean { color: var(--ok); background: var(--ok-soft); }
-  .badge.rejected { color: var(--bad); background: var(--bad-soft); }
-  .badge.pending::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: blink 1s infinite; }
-  @keyframes blink { 50% { opacity: .2; } }
-
-  .table-wrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; }
-  th { text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
-  th, td { padding: 10px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
-  tr:last-child td { border-bottom: none; }
-  td.name { white-space: normal; overflow-wrap: anywhere; min-width: 140px; }
-  td.actions { text-align: right; white-space: normal; min-width: 210px; }
-  td.actions button { margin: 3px 0 3px 6px; }
-  input.rename { width: 100%; padding: 6px 8px; margin-bottom: 6px; border: 1px solid var(--accent); border-radius: 8px;
-                 background: var(--card); color: var(--text); font: inherit; }
-  td.name button { margin-right: 6px; }
-  .ext { display: inline-block; min-width: 38px; margin-right: 8px; padding: 1px 6px; border-radius: 6px; text-align: center;
-         font-size: 11px; font-weight: 700; color: var(--muted); border: 1px solid var(--border); }
-  #empty { color: var(--muted); text-align: center; padding: 20px 0 8px; }
-  footer { color: var(--muted); font-size: 13px; text-align: center; }
-  #message:empty { display: none; }
-
-  /* Узкий экран (телефон, узкое окно): каждая строка таблицы — карточка; размер и скачивания прячем */
-  @media (max-width: 820px) {
-    main { padding-top: 24px; }
-    thead { display: none; }
-    table, tbody, tr, td { display: block; }
-    tr { padding: 12px 0; border-bottom: 1px solid var(--border); }
-    td { border: none; padding: 3px 0; }
-    td:nth-child(2), td:nth-child(4) { display: none; }
-    td:nth-child(3), td:nth-child(5) { display: inline-block; margin-right: 10px; color: var(--muted); }
-    td.actions { text-align: left; padding-top: 8px; }
-    td.actions button { margin: 0 6px 6px 0; }
-  }
-</style>
-</head>
-<body>
-<main>
-  <header>
-    <h1>Doc<span>Drop</span></h1>
-    <p class="lead">Загрузите документ и передайте короткую ссылку кому угодно. Скачать файл можно после автоматической проверки.</p>
-  </header>
-
-  <section class="card">
-    <label id="drop">
-      <input type="file" id="file-input">
-      <strong>Перетащите файл сюда или нажмите, чтобы выбрать</strong>
-      <small>pdf, docx, txt, png, jpg · до 5 МБ · хранится 1 час, можно продлить</small>
-    </label>
-    <p id="message"></p>
-
-    <div id="result">
-      <h2>Ссылка готова</h2>
-      <div class="link-row">
-        <a id="link" target="_blank"></a>
-        <button class="primary" id="copy">Копировать</button>
-      </div>
-      <p>Проверка: <span id="status" class="badge"></span></p>
-    </div>
-  </section>
-
-  <section class="card">
-    <h2>Мои файлы</h2>
-    <p id="role"></p><button id="refresh">Обновить список</button>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Файл</th><th>Размер</th><th>Статус</th><th>Скачиваний</th><th>Осталось</th><th></th></tr></thead>
-        <tbody id="files"></tbody>
-      </table>
-    </div>
-    <p id="empty">Пока ничего не загружено</p>
-  </section>
-
-  <footer id="footer"></footer>
-</main>
-
-<script src="/app.js"></script>
-</body>
-</html>
+*{box-sizing:border-box}body{margin:0;background:#eff5f5;color:#123445;font:16px/1.45 system-ui,sans-serif}
+main{width:min(980px,94%);margin:0 auto 60px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding:24px 0;border-bottom:1px solid #c8dada}strong{font-size:24px;letter-spacing:-1px}
+strong span,a{color:#006e65}h1{font-size:clamp(30px,5vw,48px);letter-spacing:-.04em;margin:28px 0 4px;line-height:1.13}
+p{margin:6px 0 18px;color:#496373}h2{font-size:21px;margin:0 0 8px}small{display:block;color:#486172}
+button,input{font:inherit;padding:11px 15px;border-radius:10px;border:1px solid #b9cdce;background:white;color:inherit;max-width:100%}
+button{cursor:pointer;font-weight:600;color:#00665d}button:hover{background:#d7f0eb}button:disabled{opacity:.5}
+.primary{color:white;background:#00756a;border:none;padding:14px 20px}.primary:hover{background:#005e55}
+.panel{padding:24px;border:1px solid #d6e3e3;border-radius:20px;background:white;margin-top:16px;min-width:0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+#upload input,#upload button,#link{width:100%;margin:7px 0 16px}
+#upload button{margin:3px 0 0}#file{border:1px dashed #73aca8;padding:22px 12px;background:#f3fbfa}
+#file::file-selector-button{border:0;border-radius:8px;padding:10px;background:#d3eee9;color:#12534d;margin-right:10px;cursor:pointer}
+#share{text-align:center}#qr img{width:178px;height:178px;image-rendering:pixelated}
+#link{font:14px monospace;margin-bottom:8px}#items article{border-top:1px solid #d6e3e3;padding:15px 0;overflow-wrap:anywhere}
+#items button{font-size:14px;padding:8px}#msg{color:#9e321b;font-weight:600}#msg:not(:empty){padding:12px;background:#fff0df}
+[hidden]{display:none!important}@media(max-width:740px){.grid{display:block}.panel{padding:16px}header{padding:14px 0}.row{gap:7px}button{padding:9px}#share:has(#home:empty){display:none}}
+</style></head>
+<body><main>
+<header><strong>Doc<span>Drop</span></strong><small>Временные ссылки</small></header>
+<h1>Передайте файл по ссылке</h1>
+<p>До 5 МБ · Ссылка на час с возможностью продления · Регистрация не нужна</p>
+<div id="msg" role="alert"></div>
+<div class="grid">
+<form class="panel" id="upload">
+<h2>Новый файл</h2>
+<input type="file" id="file" name="file" required aria-label="Файл">
+<label>Пароль для скачивания<input id="secret" name="password" type="password" autocomplete="new-password" maxlength="128" placeholder="По желанию"></label>
+<button class="primary" id="send">Создать ссылку</button>
+</form>
+<section class="panel" id="share">
+<h2 id="title">Открыть на телефоне</h2>
+<small id="hint"></small><div id="qr"></div>
+<div id="home"></div>
+<div hidden id="result"><input readonly id="link" aria-label="Ссылка на файл"><button id="copy">Копировать ссылку</button></div>
+</section></div>
+<section class="panel"><div class="row"><h2>Файлы этой сессии</h2><button id="refresh">Обновить</button></div>
+<p>В другом браузере или на другом устройстве список будет отдельным.</p>
+<div id="items"></div></section>
+</main><script src="/qrcode.js"></script><script src="/app.js"></script></body></html>

@@ -24,7 +24,7 @@ def main():
             return response
 
         sample = {"file": ("sample.txt", b"local")}
-        check("GET", "/api/files", None, 401)
+        check("GET", "/api/files", None, 200)
         check("POST", "/api/files", "reader", 403, files=sample)
         check("DELETE", "/api/files/AAAAAAAA", "editor", 403)
         token = check("POST", "/api/files", "owner", 201, files=sample).json()["token"]

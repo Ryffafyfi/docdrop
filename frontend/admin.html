@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DocDrop · Управление</title><link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff5f5;color:#123445;font:16px/1.5 system-ui,sans-serif}
+main{width:min(1060px,94%);margin:0 auto 60px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{padding:23px 0;border-bottom:1px solid #c8dada}strong{font-size:25px;letter-spacing:-1px}strong span,a{color:#006e65}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.13;letter-spacing:-.04em;margin:28px 0 18px}
+h2{font-size:21px;margin:0}p,small{color:#496373}p{margin:6px 0 16px}
+button,input,select{font:inherit;padding:10px 14px;border:1px solid #b9cdce;background:white;color:inherit;border-radius:10px;max-width:100%}
+button{color:#00665d;cursor:pointer;font-weight:600}button:hover{background:#d7f0eb}button:disabled{opacity:.55}
+.primary{color:white;background:#00756a;border:none;padding:12px 19px}.primary:hover{background:#005e55}
+.panel{padding:24px;border:1px solid #d6e3e3;border-radius:20px;background:white;margin-top:18px}
+#login{max-width:450px;margin:9vh auto}#login h1{margin-top:0;font-size:30px}
+#login input,#login button{width:100%;margin:6px 0 16px}#login button{margin-bottom:4px}
+#msg{padding:14px;background:#ffeddc;color:#8e3518;border-radius:12px;margin:12px 0}#msg:empty,[hidden]{display:none!important}
+.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{text-align:left;padding:13px 10px 13px 0;border-bottom:1px solid #e0ebeb}
+th,small{font-size:14px;color:#496373}td button,td select{padding:7px 10px;font-size:14px}
+.bad{color:#a03928}.good{color:#007265}#create{justify-content:flex-start;align-items:end}label{display:grid;gap:4px;font-size:14px}
+#nav{margin-top:15px}#identity{font-weight:600}#login p{font-size:15px}
+</style></head>
+<body><main>
+<header><strong>Doc<span>Drop</span></strong><div class="row"><a href="/">Передать файл</a><span id="identity"></span><button hidden id="exit">Выйти</button></div></header>
+<div id="msg" role="alert"></div>
+<form class="panel" id="login">
+<h1>Панель управления</h1><p>Вход для сотрудников с этого компьютера</p>
+<label>Логин<input id="name" required autocomplete="username" maxlength="40"></label>
+<label>Пароль<input id="pass" type="password" required autocomplete="current-password"></label>
+<button class="primary">Войти</button>
+</form>
+<div id="panel" hidden>
+<div class="row"><h1>Управление передачей файлов</h1><button id="refresh">Обновить</button></div>
+<section class="panel row"><div><h2 id="policy"></h2><small>Пауза не влияет на скачивание уже загруженных файлов.</small></div><button hidden id="pause"></button></section>
+<section class="panel"><h2>Ссылки с действующим сроком</h2>
+<p>Для поиска используйте номер из списка отправителя. Содержимое и адреса скачивания скрыты.</p>
+<div class="scroll"><table><thead><tr><th>Номер</th><th>Состояние</th><th>Размер</th><th>Скачиваний</th><th>До</th><th id="actions">Действие</th></tr></thead><tbody id="files"></tbody></table></div>
+<p id="empty">Ссылок с действующим сроком пока нет.</p>
+<div class="row" id="nav" hidden><button id="back">Назад</button><button id="more">Дальше</button></div>
+</section>
+<section class="panel" id="staff" hidden><h2>Сотрудники</h2>
+<p>reader наблюдает за загрузками. editor также блокирует ссылки. owner управляет сотрудниками и приёмом файлов.</p>
+<form class="row" id="create">
+<label>Логин<input id="newName" required pattern="[a-zA-Z0-9_]{1,40}" maxlength="40" placeholder="Например, moderator"></label>
+<label>Пароль<input type="password" id="newPass" required minlength="12" maxlength="128" placeholder="От 12 символов ASCII" autocomplete="new-password"></label>
+<label>Роль<select id="newRole"><option>reader</option><option>editor</option><option>owner</option></select></label>
+<button class="primary">Создать</button></form>
+<div class="scroll"><table><thead><tr><th>Логин</th><th>Роль</th><th>Доступ</th></tr></thead><tbody id="users"></tbody></table></div>
+<small>Системные записи меняются через api/accounts.py на ноутбуке.</small></section>
+</div></main>
+<script>
+const $ = id => document.getElementById(id);
+let key = "", pages = [], busy = false;
+function logout() {
+  key = "";
+  pages = [];
+  $("files").replaceChildren();
+  $("users").replaceChildren();
+  $("identity").textContent = "";
+  $("panel").hidden = $("exit").hidden = true;
+  $("login").hidden = false;
+  $("login").reset();
+  $("create").reset();
+  $("msg").textContent = "";
+}
+window.addEventListener("pagehide", logout);
+function run(fn) {
+  return async event => {
+    event.preventDefault();
+    if (busy) return;
+    busy = true;
+    $("msg").textContent = "";
+    try { await fn(); }
+    catch (e) {
+      $("msg").textContent = e.message;
+      $("msg").scrollIntoView({block:"nearest"});
+    } finally { busy = false; }
+  };
+}
+async function api(path="",method="GET",body) {
+  const headers = {"Authorization":key,"X-DocDrop-Admin":"1"};
+  if (body) headers["Content-Type"]="application/json";
+  const r = await fetch("/api/admin"+path,{method,headers,body:JSON.stringify(body),credentials:"omit",cache:"no-store"});
+  if (r.status===401) logout();
+  if (r.status===429) throw Error("Действует лимит. Через "+r.headers.get("Retry-After")+" с обновите список.");
+  const data = await r.json().catch(()=>({}));
+  if (!r.ok) throw Error(typeof data.detail==="string" ? data.detail : "Ошибка "+r.status+". Проверьте права и поля формы.");
+  return data;
+}
+function cell(tr,value) {
+  const td=tr.insertCell();
+  td.textContent=value;
+  return td;
+}
+function button(td,label,fn) {
+  const b=document.createElement("button");
+  b.textContent=label;
+  b.onclick=run(fn);
+  td.append(b);
+}
+async function change(path,method,body) {
+  await api(path,method,body);
+  await load();
+}
+async function load() {
+  const d=await api(pages.length ? "?before="+pages.at(-1) : "");
+  const owner=d.role==="owner", edit=d.role!=="reader";
+  $("identity").textContent=d.name+" · "+d.role;
+  $("login").hidden=true;
+  $("exit").hidden=$("panel").hidden=false;
+  $("staff").hidden=$("pause").hidden=!owner;
+  $("policy").textContent=d.paused?"Приём файлов приостановлен":"Приём файлов открыт";
+  $("policy").className=d.paused?"bad":"good";
+  $("pause").textContent=d.paused?"Возобновить":"Приостановить";
+  $("pause").onclick=run(async()=>{
+    if (confirm(d.paused?"Разрешить загрузки?":"Остановить новые загрузки для всех?"))
+      await change("/policy","PATCH",{paused:!d.paused});
+  });
+  $("files").replaceChildren();
+  $("actions").hidden=!edit;
+  $("empty").hidden=!!d.files.length;
+  for (const f of d.files) {
+    const row=$("files").insertRow();
+    cell(row,"№ "+f.id);
+    cell(row,f.blocked?"Заблокирована":{clean:"Готова",rejected:"Отклонена",pending:"Проверяется"}[f.status]).className=f.blocked?"bad":"";
+    cell(row,f.size.toLocaleString("ru")+" Б");
+    cell(row,f.downloads);
+    cell(row,new Date(f.expires_at).toLocaleString("ru"));
+    if (edit) button(row.insertCell(),f.blocked?"Разблокировать":"Блокировать",async()=>{
+      if (confirm("Изменить доступ к ссылке № "+f.id+"?"))
+        await change("/files/"+f.id,"PATCH",{blocked:!f.blocked});
+    });
+  }
+  $("nav").hidden=!d.more&&!pages.length;
+  $("back").disabled=!pages.length;
+  $("more").disabled=!d.more;
+  $("more").onclick=run(()=>{pages.push(d.files.at(-1).id);return load();});
+  $("users").replaceChildren();
+  for (const u of d.users) {
+    const row=$("users").insertRow();
+    cell(row,u.name);
+    if (u.fixed||u.name===d.name) {
+      cell(row,u.role);
+      cell(row,u.fixed?"Системная запись":"Ваша запись");
+      continue;
+    }
+    const sel=$("newRole").cloneNode(true);
+    sel.removeAttribute("id");
+    sel.value=u.role;
+    row.insertCell().append(sel);
+    const path="/users/"+encodeURIComponent(u.name);
+    sel.onchange=run(async()=>{
+      if (!confirm("Назначить "+u.name+" роль "+sel.value+"?")) {sel.value=u.role;return;}
+      try {await change(path,"PATCH",{role:sel.value});} catch(e){sel.value=u.role;throw e;}
+    });
+    button(row.insertCell(),"Отозвать доступ",async()=>{
+      if(confirm("Удалить сотрудника "+u.name+"?")) await change(path,"DELETE");
+    });
+  }
+}
+$("login").onsubmit=run(async()=>{
+  key="Basic "+btoa($("name").value+":"+$("pass").value);
+  $("pass").value="";
+  try { await load(); } catch(e) { logout(); throw e; }
+});
+$("create").onsubmit=run(async()=>{
+  await api("/users","POST",{name:$("newName").value,password:$("newPass").value,role:$("newRole").value});
+  $("create").reset();
+  await load();
+});
+$("exit").onclick=run(logout);
+$("back").onclick=run(()=>{pages.pop();return load();});
+$("refresh").onclick=run(load);
+</script></body></html>

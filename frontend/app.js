@@ -1,189 +1,121 @@
-document.getElementById("refresh").onclick = loadFiles;
-
-
-const STATUS_TEXT = { pending: "проверяется", clean: "готов", rejected: "отклонён" };
-const MAX_SIZE = 5 * 1024 * 1024;
-
-function rateMessage(response) {
-  const seconds = Number(response.headers.get("Retry-After")) || 60;
-  return `Лимит 10 запросов в минуту с одного IP. Повторите через ${seconds} с.`;
+const $ = id => document.getElementById(id);
+let me, shared = "";
+function run(action) {
+  return async event => {
+    event?.preventDefault();
+    $("msg").textContent = "";
+    try { await action(); }
+    catch (e) { $("msg").textContent = e.message; $("msg").scrollIntoView({block:"nearest"}); }
+  };
 }
-
-async function api(method, path, data) {
-  const options = { method };
-  if (data instanceof FormData) {
-    options.body = data;                       // загрузка файла
-  } else if (data) {
-    options.body = JSON.stringify(data);       // переименование / продление
-    options.headers = { "Content-Type": "application/json" };
+async function api(url, options={}) {
+  const headers = new Headers(options.headers);
+  const r = await fetch("/api/" + url, {...options, headers, credentials:"same-origin"});
+  if (r.status === 429) throw Error("Лимит запросов. Повторите через " + r.headers.get("Retry-After") + " с.");
+  if (!r.ok) {
+    const data = await r.json().catch(() => ({}));
+    throw Error(data.detail || "Ошибка " + r.status + ". Проверьте доступ и размер файла.");
   }
-  const response = await fetch(path, options);
-  if (response.status === 429) throw new Error(rateMessage(response));
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    throw new Error(error.detail || "HTTP " + response.status);
-  }
-  return response.status === 204 ? null : response.json();
+  if (r.status !== 204) return r.json();
 }
-
-
-const drop = document.getElementById("drop");
-const input = document.getElementById("file-input");
-input.onchange = () => input.files[0] && uploadFile(input.files[0]);
-drop.ondragover = (event) => { event.preventDefault(); drop.classList.add("over"); };
-drop.ondragleave = () => drop.classList.remove("over");
-drop.ondrop = (event) => {
-  event.preventDefault();
-  drop.classList.remove("over");
-  if (event.dataTransfer.files[0]) uploadFile(event.dataTransfer.files[0]);
-};
-
-async function uploadFile(file) {
-  showMessage("");
-  if (file.size > MAX_SIZE) return showMessage("Файл больше 5 МБ");
-  const form = new FormData();
-  form.append("file", file);
+function share(f) {
+  shared = f?.token || "";
+  const base = me.wifi || location.origin;
+  const url = base + "/" + shared;
+  $("title").textContent = f ? "Ссылка на файл" : "Открыть на телефоне";
+  $("hint").textContent = f ? (f.protected ? "Пароль передайте отдельно" : "Скачать может каждый, у кого есть ссылка") : "Подключитесь к той же сети Wi-Fi";
+  $("home").textContent = f ? "" : base;
+  $("result").hidden = !f;
+  $("link").value = url;
+  $("copy").textContent = "Копировать ссылку";
+  $("qr").replaceChildren();
+  if (["localhost","127.0.0.1"].includes(new URL(base).hostname)) {
+    $("hint").textContent = "Доступ только на этом компьютере. Для QR-кода включите доступ по Wi-Fi.";
+    return;
+  }
+  const qr = qrcode(0,"M");
+  qr.addData(url);
+  qr.make();
+  const img = new Image();
+  img.src = qr.createDataURL(6,24);
+  img.alt = "QR-код ссылки";
+  $("qr").append(img);
+}
+$("copy").onclick = run(async () => {
+  $("link").select();
+  try { await navigator.clipboard.writeText($("link").value); }
+  catch { if (!document.execCommand("copy")) throw Error("Скопируйте выделенную ссылку вручную."); }
+  $("copy").textContent = "Скопировано";
+});
+function button(parent, label, action) {
+  const el = document.createElement("button");
+  el.textContent = label;
+  el.onclick = run(action);
+  parent.append(el);
+}
+async function refresh(token) {
+  const {files} = await api("files");
+  $("items").textContent = files.length ? "" : "Здесь появятся ваши загрузки.";
+  if (!files.some(f => f.token === shared && !f.blocked)) share();
+  for (const f of files) {
+    const path = "files/" + f.token;
+    const row = document.createElement("article");
+    row.className = "row";
+    const text = document.createElement("div");
+    text.textContent = f.filename;
+    const state = document.createElement("small");
+    const expired = Date.parse(f.expires_at) <= Date.now();
+    const status = f.blocked ? "Заблокирован" : expired ? "Срок истёк" : {clean:"Готово",pending:"Проверяется",rejected:"Отклонён"}[f.status];
+    function showExpiry() {
+      state.textContent = ["№ " + f.id, status, f.protected ? "С паролем" : "Без пароля", "До " + new Date(f.expires_at).toLocaleString("ru", {day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}), "Скачиваний " + f.downloads].join(" · ");
+    }
+    showExpiry();
+    text.append(state);
+    row.append(text);
+    if (!f.blocked && !expired && f.status === "clean") {
+      button(row, "Ссылка и QR", () => { share(f); $("share").scrollIntoView({block:"nearest"}); });
+      const extend = document.createElement("button");
+      extend.textContent = "+1 час";
+      extend.title = "Продлить срок действия ссылки на час";
+      extend.onclick = run(async () => {
+        extend.disabled = true;
+        try {
+          const result = await api(path, {method:"PATCH", headers:{"Content-Type":"application/json"},
+                                          body:JSON.stringify({extend:true})});
+          f.expires_at = result.expires_at;
+          showExpiry();
+        } finally { extend.disabled = false; }
+      });
+      row.append(extend);
+      const link = document.createElement("a");
+      link.href = "/" + f.token;
+      link.textContent = "Скачать";
+      row.append(link);
+      if (token === f.token) { share(f); $("share").scrollIntoView({block:"nearest"}); }
+    } else if (token === f.token) $("msg").textContent = status + ". Обновите список через несколько секунд.";
+    if (me.methods.includes("DELETE")) button(row,"Удалить",async () => {
+      if (!confirm("Удалить файл и закрыть ссылку?")) return;
+      await api(path,{method:"DELETE"});
+      row.remove();
+      if (shared === f.token) share();
+    });
+    $("items").append(row);
+  }
+}
+async function enter() {
+  me = await api("me");
+  share();
+  await refresh();
+}
+$("upload").onsubmit = run(async () => {
+  if ($("file").files[0].size > 5242880) throw Error("Файл больше 5 МБ");
+  $("send").disabled = true;
   try {
-    const uploaded = await api("POST", "/api/files", form);
-    const link = document.getElementById("link");
-    link.href = link.textContent = location.origin + uploaded.link;
-    document.getElementById("result").style.display = "block";
-    lastUpload = uploaded.token;
-    setBadge(document.getElementById("status"), "pending");
-    setTimeout(loadFiles, 2000);
-  } catch (error) {
-    showMessage("Ошибка загрузки: " + error.message);
-  }
-  input.value = "";  // чтобы тот же файл можно было выбрать ещё раз
-}
-
-document.getElementById("copy").onclick = async (event) => {
-  const link = document.getElementById("link");
-  try {
-    await navigator.clipboard.writeText(link.textContent);
-    event.target.textContent = "Скопировано";
-    setTimeout(() => { event.target.textContent = "Копировать"; }, 1500);
-  } catch (error) {
-    getSelection().selectAllChildren(link);
-    showMessage("Нажмите Ctrl+C (⌘C), чтобы скопировать ссылку");
-  }
-};
-
-let lastUpload;
-
-
-let editing = false;  // пока пользователь вводит новое имя, таблицу не перерисовываем
-
-async function loadFiles() {
-  if (editing) return;
-  let data;
-  try { data = await api("GET", "/api/files"); } catch (error) { showMessage(error.message); return; }
-  const tbody = document.getElementById("files");
-  if (lastUpload) {
-    const uploaded = data.files.find(file => file.token === lastUpload);
-    if (uploaded) setBadge(document.getElementById("status"), uploaded.status);
-    else document.getElementById("result").style.display = "none";
-  }
-  tbody.replaceChildren();
-  for (const f of data.files) {
-    const row = tbody.insertRow();
-    const name = row.insertCell();
-    name.className = "name";
-    const ext = document.createElement("span");
-    ext.className = "ext";
-    ext.textContent = (f.filename.split(".").pop() || "?").slice(0, 4).toUpperCase();
-    name.append(ext, f.filename);
-    row.insertCell().textContent = formatSize(f.size);
-    setBadge(row.insertCell().appendChild(document.createElement("span")), f.status);
-    row.insertCell().textContent = f.downloads;
-    row.insertCell().textContent = timeLeft(f.expires_at);
-    const actions = row.insertCell();
-    actions.className = "actions";
-    addButton(actions, "Скачать", () => { location.href = "/" + f.token; }, f.status !== "clean");
-    if (rights.includes("PATCH")) addButton(actions, "Переименовать", () => rename(f, name));
-    if (rights.includes("PATCH")) addButton(actions, "Продлить на 1 ч", () => change(f.token, { extend: true }));
-    if (rights.includes("DELETE")) addButton(actions, "Удалить", (event) => remove(f, event.target));
-  }
-  document.getElementById("empty").style.display = data.files.length ? "none" : "block";
-  document.getElementById("footer").textContent = "Ответила копия: " + data.instance;
-}
-
-function setBadge(element, status) {
-  element.className = "badge " + status;
-  element.textContent = STATUS_TEXT[status];
-}
-
-function addButton(cell, text, onClick, disabled = false) {
-  const button = document.createElement("button");
-  button.textContent = text;
-  button.disabled = disabled;
-  button.onclick = onClick;
-  cell.append(button);
-}
-
-function showMessage(text) {
-  document.getElementById("message").textContent = text;
-}
-
-async function change(token, data) {
-  showMessage("");
-  try { await api("PATCH", "/api/files/" + token, data); } catch (error) { showMessage(error.message); }
-  editing = false;
-  loadFiles();
-}
-
-function rename(f, cell) {
-  editing = true;
-  const input = document.createElement("input");
-  input.className = "rename";
-  input.value = f.filename;
-  input.onkeydown = (event) => { if (event.key === "Enter") change(f.token, { filename: input.value }); };
-  cell.replaceChildren(input);
-  addButton(cell, "Сохранить", () => change(f.token, { filename: input.value }));
-  addButton(cell, "Отмена", () => { editing = false; loadFiles(); });
-  input.focus();
-}
-
-async function remove(f, button) {
-  if (!button.dataset.armed) {
-    button.dataset.armed = "yes";
-    button.textContent = "Точно удалить?";
-    button.classList.add("danger");
-    return;
-  }
-  showMessage("");
-  try { await api("DELETE", "/api/files/" + f.token); } catch (error) { showMessage(error.message); }
-  loadFiles();
-}
-
-function formatSize(bytes) {
-  if (bytes < 1024) return bytes + " Б";
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " КБ";
-  return (bytes / 1024 / 1024).toFixed(1) + " МБ";
-}
-
-function timeLeft(expiresAt) {
-  const minutes = Math.floor((new Date(expiresAt) - Date.now()) / 60000);
-  if (minutes <= 0) return "истёк";
-  return minutes < 60 ? minutes + " мин" : Math.floor(minutes / 60) + " ч " + (minutes % 60) + " мин";
-}
-
-let rights = [];
-async function start() {
-  const response = await fetch("/api/me");
-  if (response.status === 429) {
-    document.getElementById("role").textContent = rateMessage(response);
-    return;
-  }
-  if (response.ok) {
-    const me = await response.json();
-    rights = me.methods;
-    document.getElementById("role").textContent = "Роль: " + me.role;
-    if (!rights.includes("POST")) drop.style.display = "none";
-  } else {
-    document.getElementById("role").textContent = "Вход не выполнен. Проверьте доступ и обновите страницу.";
-    return;
-  }
-  loadFiles();
-}
-start();
+    const f = await api("files",{method:"POST",body:new FormData($("upload"))});
+    $("upload").reset();
+    await new Promise(resolve => setTimeout(resolve,900));
+    await refresh(f.token);
+  } finally { $("send").disabled = false; }
+});
+$("refresh").onclick = run(() => me ? refresh() : enter());
+run(() => enter())();

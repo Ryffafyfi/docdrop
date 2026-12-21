@@ -42,7 +42,10 @@ RABBIT_NODES = [
 ]
 
 from fastapi import Depends
-from security import authorize, RIGHTS, install
+from fastapi import Form
+from fastapi.responses import HTMLResponse
+from accounts import digest, FILE
+from security import GUEST, authorize, RIGHTS, install
 
 app = FastAPI(title="DocDrop API", dependencies=[Depends(authorize)],
               docs_url=None, redoc_url=None, openapi_url=None)
@@ -52,7 +55,10 @@ install(app)
 @app.get("/api/me")
 def me(request: Request):
     role = request.state.role
-    return {"role": role, "methods": sorted(RIGHTS[role])}
+    wifi = FILE.with_name("wifi.txt")
+    return {"role": role, "methods": sorted(GUEST if role == "guest" else RIGHTS[role]),
+            "wifi": wifi.read_text().strip() if wifi.exists() else "",
+            "local": request.headers.get("x-lan-port") != "444"}
 
 
 # ---------- Подключения к хранилищам ----------
@@ -60,6 +66,10 @@ def me(request: Request):
 def db():
     """Новое подключение на каждый запрос: после failover оно само найдёт новый primary."""
     return psycopg.connect(DATABASE_URL, row_factory=dict_row)
+
+
+from admin import register
+register(app, db)
 
 
 def connect_to_broker():
@@ -119,13 +129,14 @@ def clean_name(filename):
 def current_session(request: Request, response: Response):
     """Привязываю сессию к аккаунту, чтобы смена логина не открывала чужие файлы."""
     account = request.state.account
-    sid = request.cookies.get("sid")
+    cookie = "guest_sid" if account == "guest" else "sid"
+    sid = request.cookies.get(cookie)
     if sid and cache.get(f"session:{sid}") == account:
         cache.expire(f"session:{sid}", SESSION_TTL)
         return sid
     sid = secrets.token_urlsafe(32)
     cache.set(f"session:{sid}", account, ex=SESSION_TTL)
-    response.set_cookie("sid", sid, max_age=SESSION_TTL, httponly=True, secure=True, samesite="lax")
+    response.set_cookie(cookie, sid, max_age=SESSION_TTL, httponly=True, secure=True, samesite="lax")
     return sid
 
 
@@ -142,17 +153,23 @@ def health():
 
 
 @app.post("/api/files", status_code=201)
-def upload_file(file: UploadFile, request: Request, response: Response):
+def upload_file(file: UploadFile, request: Request, response: Response, password: str = Form("")):
+    if len(password) > 128:
+        raise HTTPException(400, "Пароль длиннее 128 символов")
+    salt = secrets.token_hex(16)
+    verifier = salt + ":" + digest(password, salt) if password else None
     sid = current_session(request, response)
     content = file.file.read(MAX_SIZE + 1)
     if len(content) > MAX_SIZE:
         raise HTTPException(413, "Файл больше 5 МБ")
     token = new_token()
     with db() as conn:
+        if conn.execute("SELECT paused FROM upload_policy FOR SHARE").fetchone()["paused"]:
+            raise HTTPException(403, "Приём новых файлов временно приостановлен")
         conn.execute(
-            """INSERT INTO files (token, session_id, filename, size, content, status, expires_at)
-               VALUES (%s, %s, %s, %s, %s, 'pending', now() + %s::interval)""",
-            (token, sid, clean_name(file.filename), len(content), content, FILE_TTL),
+            """INSERT INTO files (token, session_id, filename, size, content, status, expires_at, password_hash)
+               VALUES (%s, %s, %s, %s, %s, 'pending', now() + %s::interval, %s)""",
+            (token, sid, clean_name(file.filename), len(content), content, FILE_TTL, verifier),
         )
     # Событие отправляем после коммита: worker не должен получить токен раньше, чем появится строка.
     try:
@@ -170,7 +187,7 @@ def list_files(request: Request, response: Response):
     sid = current_session(request, response)
     with db() as conn:
         files = conn.execute(
-            """SELECT token, filename, size, status, downloads, created_at, expires_at
+            """SELECT id, token, filename, size, blocked, status, downloads, created_at, expires_at, password_hash IS NOT NULL AS protected
                FROM files WHERE session_id = %s ORDER BY created_at DESC""",
             (sid,),
         ).fetchall()
@@ -213,10 +230,13 @@ def change_file(token: str, change: FileChange, request: Request, response: Resp
     sid = current_session(request, response)
     with db() as conn:
         row = conn.execute(
-            "SELECT filename FROM files WHERE token = %s AND session_id = %s", (token, sid)
+            """SELECT filename, expires_at, blocked, status, expires_at <= now() AS expired
+               FROM files WHERE token = %s AND session_id = %s FOR UPDATE""", (token, sid)
         ).fetchone()
         if row is None:
             raise HTTPException(404, "Файл не найден")
+        if request.state.role == "guest" and (change.filename is not None or not change.extend):
+            raise HTTPException(403, "Гость может только продлить свою ссылку")
         if change.filename:
             new_name = clean_name(change.filename)
             # Расширение менять нельзя: worker проверял файл со старым расширением
@@ -224,13 +244,18 @@ def change_file(token: str, change: FileChange, request: Request, response: Resp
                 raise HTTPException(400, "Нельзя менять расширение файла")
             conn.execute("UPDATE files SET filename = %s WHERE token = %s", (new_name, token))
         if change.extend:
-            conn.execute(
-                "UPDATE files SET expires_at = greatest(expires_at, now()) + %s::interval WHERE token = %s",
-                (FILE_TTL, token),
-            )
+            if row["blocked"] or row["status"] != "clean":
+                raise HTTPException(403, "Продлить можно только доступный файл")
+            if row["expired"]:
+                raise HTTPException(410, "Ссылка уже истекла")
+            row = conn.execute(
+                """UPDATE files SET expires_at = expires_at + %s::interval
+                   WHERE token = %s AND session_id = %s RETURNING expires_at""",
+                (FILE_TTL, token, sid),
+            ).fetchone()
     cache.delete(f"file:{token}")  # инвалидация: следующее чтение возьмёт свежие данные из БД
     notify("file_updated", token)
-    return {"token": token, "updated": True, "instance": INSTANCE}
+    return {"token": token, "updated": True, "expires_at": row["expires_at"], "instance": INSTANCE}
 
 
 @app.delete("/api/files/{token}", status_code=204)
@@ -248,23 +273,51 @@ def delete_file(token: str, request: Request, response: Response):
 
 @app.get("/{token}")
 def download(token: str):
+    return send_file(token, None)
+
+
+@app.post("/{token}")
+def unlock(token: str, password: str = Form("")):
+    return send_file(token, password)
+
+
+def send_file(token, password):
     """Скачивание по ссылке — без сессии: так файл и передают другому человеку."""
     with db() as conn:
         row = conn.execute(
-            "SELECT filename, content, status, expires_at < now() AS expired FROM files WHERE token = %s",
+            "SELECT filename, password_hash, blocked, status, expires_at < now() AS expired FROM files WHERE token = %s",
             (token,),
         ).fetchone()
     if row is None:
         raise HTTPException(404, "Файл не найден")
+    if row["blocked"]:
+        raise HTTPException(403, "Ссылка заблокирована модератором")
     if row["expired"]:
         raise HTTPException(410, "Срок действия ссылки истёк")
     if row["status"] == "pending":
         raise HTTPException(409, "Файл ещё проверяется")
     if row["status"] != "clean":
         raise HTTPException(403, "Файл не прошёл проверку")
+    if row["password_hash"]:
+        salt, expected = row["password_hash"].split(":")
+        if not password or len(password) > 128 or not secrets.compare_digest(expected, digest(password, salt)):
+            warning = "" if password is None else "<p>Пароль не подошёл. Попробуйте ещё раз.</p>"
+            return HTMLResponse("""<!doctype html><html lang="ru"><meta charset="utf-8">
+              <meta name="viewport" content="width=device-width,initial-scale=1">
+              <title>DocDrop · Скачать файл</title>
+              <style>body{font:18px system-ui;color:#123445;background:#eef5f5;margin:12vh auto;padding:24px;max-width:420px}
+              input,button{box-sizing:border-box;width:100%;padding:16px;border:1px solid #aac3c3;border-radius:12px;font:inherit;margin-top:16px}
+              button{background:#006b61;color:white}</style><b>DocDrop</b><h1>Файл защищён</h1>
+              """ + warning + """<form method="post"><label>Пароль от отправителя
+              <input name="password" type="password" required maxlength="128" autocomplete="off"></label>
+              <button>Скачать файл</button></form></html>""", status_code=200 if password is None else 403)
+    with db() as conn:
+        data = conn.execute("SELECT content FROM files WHERE token = %s AND NOT blocked AND status = 'clean' AND expires_at > now()", (token,)).fetchone()
+    if not data:
+        raise HTTPException(410)
     notify("file_downloaded", token)
     return Response(
-        row["content"],
+        data["content"],
         media_type="application/octet-stream",  # браузер не будет исполнять файл, только сохранит
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(row['filename'])}"},
     )

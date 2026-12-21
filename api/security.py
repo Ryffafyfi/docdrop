@@ -19,6 +19,7 @@ denied = Counter("docdrop_denied", "Denied requests", ["reason"])
 basic = HTTPBasic(auto_error=False)
 log = logging.getLogger("uvicorn.error")
 PROXY = os.getenv("TRUSTED_PROXY", "10.1.1.5")
+GUEST = {"GET", "POST", "PATCH", "DELETE"}
 DENY = FILE.with_name("deny.txt")
 
 
@@ -46,11 +47,25 @@ def authorize(request: Request, credentials=Depends(basic)):
 
     if path in ("/api/health", "/api/hello") or not path.startswith("/api/"):
         return
+    if path == "/api/admin" or path.startswith("/api/admin/"):
+        from admin import authenticate
+        try:
+            return authenticate(request, credentials, request.app.state.db)
+        except HTTPException as error:
+            denied.labels("login" if error.status_code == 401 else "role").inc()
+            raise
+    if "authorization" not in request.headers:
+        if path not in ("/api/me", "/api/files") and not path.startswith("/api/files/"):
+            raise HTTPException(401)
+        if request.method not in GUEST:
+            raise HTTPException(403, "Действие недоступно гостю")
+        request.state.account = request.state.role = "guest"
+        return
     user = read_users().get(credentials.username) if credentials else None
     if not user or not secrets.compare_digest(user["hash"], digest(credentials.password, user["salt"])):
         denied.labels("login").inc()
         log.warning("AUTH_FAILED")
-        raise HTTPException(401, headers={"WWW-Authenticate": 'Basic realm="DocDrop"'})
+        raise HTTPException(401, "Проверьте логин и пароль")
     if request.method not in RIGHTS[user["role"]]:
         denied.labels("role").inc()
         log.warning("ROLE_DENIED")
