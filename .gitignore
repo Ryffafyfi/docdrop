@@ -7,3 +7,4 @@ __pycache__/
 presentation/~$*
 docdrop.zip
 private/
+docker-compose.override.yml

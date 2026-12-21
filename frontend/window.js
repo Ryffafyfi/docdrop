@@ -1,6 +1,7 @@
 // В одном процессе nginx обновляю окно синхронно, без ожидания ввода-вывода.
 function retryAfter(r) {
-    const key = r.remoteAddress;
+    // Docker Desktop подставляет один адрес шлюза на двух независимых входах.
+    const key = r.variables.server_port + ":" + r.variables.client_ip;
     const now = Date.now();
     const store = ngx.shared.requests;
     const times = JSON.parse(store.get(key) || "[]").filter(t => t > now - 60000);

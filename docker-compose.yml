@@ -35,6 +35,7 @@ services:
     container_name: frontend
     hostname: frontend
     ports:
+      - "127.0.0.1:${BRIDGE_PORT:-18444}:444"
       - "127.0.0.1:${HTTPS_PORT:-8443}:443"
       - "127.0.0.1:${GRAFANA_PORT:-3443}:3443"
     volumes:

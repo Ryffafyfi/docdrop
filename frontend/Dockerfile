@@ -8,4 +8,8 @@ ENV NGINX_WORKER_PROCESSES=1 MODSEC_RULE_ENGINE=On BLOCKING_PARANOIA=1 \
 COPY nginx.conf /etc/nginx/templates/conf.d/default.conf.template
 COPY rules.conf /etc/nginx/templates/modsecurity.d/modsecurity-override.conf.template
 COPY window.js /etc/nginx/window.js
-COPY index.html app.js /usr/share/nginx/html/
+COPY admin.html /opt/docdrop/admin.html
+COPY index.html app.js qrcode.js /usr/share/nginx/html/
+
+# Отдаём скрипты в составе страницы, чтобы открытие не расходовало два лишних запроса.
+RUN cd /usr/share/nginx/html && { sed '$d' index.html; echo '</main><script>'; cat qrcode.js; echo '</script><script>'; cat app.js; echo '</script></body></html>'; } > bundle.html && mv bundle.html index.html
