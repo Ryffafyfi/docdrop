@@ -235,19 +235,20 @@ def change_file(token: str, change: FileChange, request: Request, response: Resp
         ).fetchone()
         if row is None:
             raise HTTPException(404, "Файл не найден")
-        if request.state.role == "guest" and (change.filename is not None or not change.extend):
-            raise HTTPException(403, "Гость может только продлить свою ссылку")
-        if change.filename:
+        if row["blocked"] or row["status"] != "clean":
+            raise HTTPException(403, "Изменять можно только доступный файл")
+        if row["expired"]:
+            raise HTTPException(410, "Ссылка уже истекла")
+        if not change.extend and not change.filename:
+            raise HTTPException(400, "Укажите имя файла или продлите ссылку")
+        new_name = row["filename"]
+        if change.filename is not None:
             new_name = clean_name(change.filename)
             # Расширение менять нельзя: worker проверял файл со старым расширением
             if extension(new_name) != extension(row["filename"]):
                 raise HTTPException(400, "Нельзя менять расширение файла")
             conn.execute("UPDATE files SET filename = %s WHERE token = %s", (new_name, token))
         if change.extend:
-            if row["blocked"] or row["status"] != "clean":
-                raise HTTPException(403, "Продлить можно только доступный файл")
-            if row["expired"]:
-                raise HTTPException(410, "Ссылка уже истекла")
             row = conn.execute(
                 """UPDATE files SET expires_at = expires_at + %s::interval
                    WHERE token = %s AND session_id = %s RETURNING expires_at""",
@@ -255,7 +256,7 @@ def change_file(token: str, change: FileChange, request: Request, response: Resp
             ).fetchone()
     cache.delete(f"file:{token}")  # инвалидация: следующее чтение возьмёт свежие данные из БД
     notify("file_updated", token)
-    return {"token": token, "updated": True, "expires_at": row["expires_at"], "instance": INSTANCE}
+    return {"token": token, "updated": True, "filename": new_name, "expires_at": row["expires_at"], "instance": INSTANCE}
 
 
 @app.delete("/api/files/{token}", status_code=204)

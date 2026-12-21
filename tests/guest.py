@@ -40,8 +40,13 @@ with client(wifi) as a, client(wifi) as b, client(local) as laptop, client(local
         check(b, "GET", path, 404)
         check(b, "DELETE", path, 404)
         check(b, "PATCH", path, 404, json={"extend": True})
-        check(a, "PATCH", path, 403, json={"filename": "other.txt"})
-        before = check(a, "GET", path, 200).json()["expires_at"]
+        check(b, "PATCH", path, 404, json={"filename": "other.txt"})
+        check(a, "PATCH", path, 400, json={"filename": "other.exe"})
+        renamed = check(a, "PATCH", path, 200, json={"filename": "other.txt"})
+        assert renamed.json()["filename"] == "other.txt"
+        info = check(a, "GET", path, 200).json()
+        assert info["filename"] == "other.txt"
+        before = info["expires_at"]
         after = check(a, "PATCH", path, 200, json={"extend": True}).json()["expires_at"]
         assert datetime.fromisoformat(after.replace("Z","+00:00")) - datetime.fromisoformat(before.replace("Z","+00:00")) == timedelta(hours=1)
     finally:

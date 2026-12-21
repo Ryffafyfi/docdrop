@@ -49,6 +49,7 @@ with httpx.Client(base_url=local, verify=tls, trust_env=False, headers={"X-DocDr
             check(a,"PATCH",target,200,operator,json={"blocked":True})
             check(g,"GET",link,403)
             check(g,"PATCH","/api/files"+link,403,json={"extend":True})
+            check(g,"PATCH","/api/files"+link,403,json={"filename":"other.txt"})
             check(a,"PATCH",target,200,operator,json={"blocked":False})
             assert check(g,"GET",link,200).content == b"docdrop"
         finally:

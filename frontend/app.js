@@ -62,7 +62,9 @@ async function refresh(token) {
     const row = document.createElement("article");
     row.className = "row";
     const text = document.createElement("div");
-    text.textContent = f.filename;
+    const name = document.createElement("span");
+    name.textContent = f.filename;
+    text.append(name);
     const state = document.createElement("small");
     const expired = Date.parse(f.expires_at) <= Date.now();
     const status = f.blocked ? "Заблокирован" : expired ? "Срок истёк" : {clean:"Готово",pending:"Проверяется",rejected:"Отклонён"}[f.status];
@@ -74,6 +76,14 @@ async function refresh(token) {
     row.append(text);
     if (!f.blocked && !expired && f.status === "clean") {
       button(row, "Ссылка и QR", () => { share(f); $("share").scrollIntoView({block:"nearest"}); });
+      button(row, "Переименовать", async () => {
+        const filename = prompt("Новое имя файла с прежним расширением", f.filename);
+        if (filename === null || filename === f.filename) return;
+        const result = await api(path, {method:"PATCH", headers:{"Content-Type":"application/json"},
+                                        body:JSON.stringify({filename})});
+        f.filename = result.filename;
+        name.textContent = f.filename;
+      });
       const extend = document.createElement("button");
       extend.textContent = "+1 час";
       extend.title = "Продлить срок действия ссылки на час";
