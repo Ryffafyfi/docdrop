@@ -66,6 +66,7 @@ if "--check" not in sys.argv:
 services:
   frontend:
     ports: !override
+      - "127.0.0.1:15601:5602"
       - "127.0.0.1:{port}:443"
       - "127.0.0.1:{grafana}:3443"
       - "{addr.ip}:{port}:444"

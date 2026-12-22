@@ -38,12 +38,14 @@ services:
       - "127.0.0.1:${BRIDGE_PORT:-18444}:444"
       - "127.0.0.1:${HTTPS_PORT:-8443}:443"
       - "127.0.0.1:${GRAFANA_PORT:-3443}:3443"
+      - "127.0.0.1:15601:5602"
     volumes:
       - ./private/tls:/etc/nginx/tls:ro
     depends_on:
       haproxy: {condition: service_started}
     networks:
       front-net: {ipv4_address: 10.1.1.2}
+      kibana-ui: {}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/health"]
       interval: 5s
@@ -351,11 +353,13 @@ services:
       NODE_OPTIONS: "--max-old-space-size=384"
       ELASTICSEARCH_HOSTS: '["http://elasticsearch:9200"]'
       XPACK_SECURITY_ENABLED: "false"
-    networks: [obs]
+    networks: [obs, kibana-ui]
 
 
 # Сегменты сети (этап 4). Статические IP — чтобы правила firewall читались по адресам.
 networks:
+  kibana-ui:
+    internal: true
   obs:
     internal: true
   front-net:            # «витрина» — nginx, HAProxy и API

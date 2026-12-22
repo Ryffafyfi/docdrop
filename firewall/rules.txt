@@ -15,6 +15,7 @@ worker     rabbit     5672         чтение очереди files
 pg         pg         5432         репликация standby ← primary (и обратно — после failover)
 rabbit     rabbit     4369,25672,35672:35682   кластер RabbitMQ: epmd, межузловой порт, порты CLI-утилит (rabbitmqctl)
 host frontend 3443 Grafana HTTPS
+host frontend 5602 Kibana HTTPS
 frontend grafana 3000 Grafana
 prometheus api 8000 metrics
 prometheus worker 9101 metrics
